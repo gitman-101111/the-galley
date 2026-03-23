@@ -15,8 +15,8 @@ services:
       # Build configuration (REQUIRED)
       - OS=grapheneos-16                  # Working directory name under /src/ 
       - TGT=tangorpro,caiman              # Target devices to build for (comma-separated)
-      - TAG=16                            # GrapheneOS tag/branch to sync from GitHub
-      - GOOGLE_BUILD_ID=BP2A.250805.005   # Google build ID for extracting vendor files
+      - TAG=16-qpr1                       # GrapheneOS tag/branch to sync from GitHub
+      - GOOGLE_BUILD_ID=CP1A.260305.018   # Google build ID for extracting vendor files
       - VERSION=16                        # Android version number (used for patches)
 
       # Signing configuration

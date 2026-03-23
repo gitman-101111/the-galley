@@ -474,7 +474,7 @@ if [[ "$CUSTOMIZE" == true ]]; then
     echo -e "${YELLOW}Download attempt $attempt failed, retrying...${NC}"
     sleep 5
   done
-  
+
   if [[ "$hosts_downloaded" == false ]]; then
     if [[ "$DOCKER_MODE" == "true" ]]; then
       echo -e "${RED}Failed to download hosts file after 3 attempts${NC}"
@@ -483,7 +483,7 @@ if [[ "$CUSTOMIZE" == true ]]; then
       echo -e "${YELLOW}Warning: Failed to download hosts file after 3 attempts, continuing...${NC}"
     fi
   fi
-  
+
   # Copy over additional prebuilts
   # export gmscore=$(echo -e "$(curl https://api.github.com/repos/microg/GmsCore/releases/latest -s | jq .name -r)")    
   # apksigner sign --key /build_mods/fs-verity/key.pk8 --cert /build_mods/fs-verity/cert.pem GmsCore.apk
@@ -532,7 +532,7 @@ fi
 if [[ "$KEYS" == true ]]; then
   log_step "Managing signing keys"
   cd /src/$WORKDIR
-  
+
   for target in "${targets[@]}"
   do
       if [[ -e /build_mods/keys/$target ]]; then
@@ -575,10 +575,12 @@ if [[ "$KEYS" == true ]]; then
         /src/$WORKDIR/development/tools/make_key platform '/CN=$CN/'
         /src/$WORKDIR/development/tools/make_key shared '/CN=$CN/'
         /src/$WORKDIR/development/tools/make_key media '/CN=$CN/'
-        /src/$WORKDIR/development/tools/make_key verity '/CN=$CN/'
         /src/$WORKDIR/development/tools/make_key networkstack '/CN=$CN/'
         /src/$WORKDIR/development/tools/make_key bluetooth '/CN=$CN/'
         /src/$WORKDIR/development/tools/make_key sdk_sandbox '/CN=$CN/'
+        /src/$WORKDIR/development/tools/make_key gmscompat_lib '/CN=$CN/'
+        /src/$WORKDIR/development/tools/make_key nfc '/CN=$CN/'
+        /src/$WORKDIR/development/tools/make_key verity '/CN=$CN/'
         cd /src/$WORKDIR
         openssl genrsa 4096 | openssl pkcs8 -topk8 -scrypt -out /src/$WORKDIR/keys/$target/avb.pem
         /src/$WORKDIR/external/avb/avbtool.py extract_public_key --key /src/$WORKDIR/keys/$target/avb.pem --output /src/$WORKDIR/keys/$target/avb_pkmd.bin
@@ -612,7 +614,7 @@ if [[ "$KEYS" == true ]]; then
   ## ADD FS-VERITY KEYS ##
   # Ensure destination directory exists
   mkdir -p /src/$WORKDIR/build/make/target/product/security/
-  
+
   if [[ -e /build_mods/fs-verity/fsverity_cert.0.der ]]; then
       echo -e "${BLUE}fs-verity keys exist, not recreating ${NC}"
       cp /build_mods/fs-verity/fsverity_cert.0.der /src/$WORKDIR/build/make/target/product/security/
@@ -630,7 +632,7 @@ if [[ "$KEYS" == true ]]; then
       # openssl x509 -in fsverity_cert.0.der -inform DER -out cert.pem -outform PEM
       # openssl rsa -in fsverity.key -out key.pem
   fi
-  
+
   notify "Keys managed successfully"
 fi
 
