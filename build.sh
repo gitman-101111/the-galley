@@ -4,7 +4,7 @@ set -eo pipefail # Quit on error and pipe failures
 trap 'echo -e "${RED}Error on line $LINENO: Command failed with exit code $?${NC}" >&2' ERR
 
 export WORKDIR=${OS:-}
-export BUILD_NUMBER=$(date +%Y%m%d01)
+export BUILD_NUMBER=$(date +%Y%m%d)${BUILD_SUFFIX:-TG}
 TARGET_RELEASE=$(echo ${GOOGLE_BUILD_ID:-} | tr '[:upper:]' '[:lower:]'| cut -d. -f1)  # Used internally, not exported
 export RED='\033[0;31m'
 export GREEN='\033[0;33m'
@@ -75,7 +75,7 @@ echo -e "${NC}
 # Validate required environment variables
 log_step "Validating environment..."
 missing_vars=()
-for var in OS TGT TAG GOOGLE_BUILD_ID VERSION; do
+for var in OS TGT TAG VERSION; do
     if [[ -z "${!var:-}" ]]; then
         missing_vars+=("$var")
     fi
@@ -87,7 +87,6 @@ if [[ ${#missing_vars[@]} -gt 0 ]]; then
     echo -e "${YELLOW}  OS: Operating system identifier${NC}"
     echo -e "${YELLOW}  TGT: Build target(s), comma-separated${NC}"
     echo -e "${YELLOW}  TAG: Git tag or branch to build${NC}"
-    echo -e "${YELLOW}  GOOGLE_BUILD_ID: Google build identifier${NC}"
     echo -e "${YELLOW}  VERSION: Android version number${NC}"
     exit 1
 fi
@@ -389,6 +388,15 @@ if [[ "$SYNC" == true ]]; then
   echo -e "${BLUE}Syncing repo... ${NC}"
   repo_sync_until_success
   notify "Repo sync completed!"
+fi
+
+# Auto-detect TARGET_RELEASE from synced source; falls back to GOOGLE_BUILD_ID env var
+if [[ -f "/src/$WORKDIR/build/core/build_id.mk" ]]; then
+  _auto_release=$(grep '^BUILD_ID=' "/src/$WORKDIR/build/core/build_id.mk" | cut -d= -f2 | tr '[:upper:]' '[:lower:]')
+  if [[ -n "$_auto_release" ]]; then
+    TARGET_RELEASE="$_auto_release"
+    log_step "TARGET_RELEASE auto-detected: $TARGET_RELEASE"
+  fi
 fi
 
 # Install adevtool dependencies if needed (after sync, before extract)
@@ -760,6 +768,10 @@ if [ "$ROM" == true ]; then
     check_build_environment
     source /src/$WORKDIR/build/envsetup.sh
     cd /src/$WORKDIR
+    if [[ -z "$TARGET_RELEASE" ]]; then
+      error "TARGET_RELEASE could not be determined. Sync first or set GOOGLE_BUILD_ID."
+      exit 1
+    fi
     lunch $target-$TARGET_RELEASE-user
     
     log_step "Starting build for $target"
