@@ -71,8 +71,19 @@ ENV LC_ALL en_US.UTF-8
 
 RUN echo '%sudo ALL=(ALL) NOPASSWD:ALL' >> /etc/sudoers
 
+RUN update-ca-certificates
+
 RUN rm -rf /var/lib/apt/lists/*
+
+RUN curl -fsSL \
+    "$(curl -fsSL https://api.github.com/repos/aptible/supercronic/releases/latest \
+        | jq -r '.assets[] | select(.name | test("linux-amd64$")) | .browser_download_url')" \
+    -o /usr/local/bin/supercronic \
+    && chmod +x /usr/local/bin/supercronic
+
+COPY entrypoint.sh /entrypoint.sh
+RUN chmod +x /entrypoint.sh
 
 USER $USR
 
-ENTRYPOINT ["/build.sh"]
+ENTRYPOINT ["/entrypoint.sh"]

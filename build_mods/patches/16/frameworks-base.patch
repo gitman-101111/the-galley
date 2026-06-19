@@ -1,5 +1,5 @@
 diff --git a/core/res/res/values/config.xml b/core/res/res/values/config.xml
-index ad4ab3c90b25..46d3edb14385 100644
+index fdfd48b1a118..0fdee717bf22 100644
 --- a/core/res/res/values/config.xml
 +++ b/core/res/res/values/config.xml
 @@ -895,7 +895,7 @@
@@ -66,27 +66,10 @@ index ad4ab3c90b25..46d3edb14385 100644
      <!-- Flag indicates that whether non-system apps can be installed on internal storage. -->
      <bool name="config_allow3rdPartyAppOnInternal">true</bool>
 diff --git a/core/res/res/values/config_device_idle.xml b/core/res/res/values/config_device_idle.xml
-index cc7b891b9377..35b38a1556d2 100644
+index cc7b891b9377..7bdfc0d3911e 100644
 --- a/core/res/res/values/config_device_idle.xml
 +++ b/core/res/res/values/config_device_idle.xml
-@@ -28,13 +28,13 @@
-     <integer name="device_idle_flex_time_short_ms">60000</integer>
- 
-     <!-- Default for DeviceIdleController.Constants.LIGHT_IDLE_AFTER_INACTIVE_TIMEOUT -->
--    <integer name="device_idle_light_after_inactive_to_ms">240000</integer>
-+    <integer name="device_idle_light_after_inactive_to_ms">0</integer>
- 
-     <!-- Default for DeviceIdleController.Constants.LIGHT_IDLE_TIMEOUT -->
--    <integer name="device_idle_light_idle_to_ms">300000</integer>
-+    <integer name="device_idle_light_idle_to_ms">1800000</integer>
- 
-     <!-- Default for DeviceIdleController.Constants.LIGHT_IDLE_TIMEOUT_MAX_FLEX -->
--    <integer name="device_idle_light_idle_to_init_flex_ms">60000</integer>
-+    <integer name="device_idle_light_idle_to_init_flex_ms">21600000</integer>
- 
-     <!-- Default for DeviceIdleController.Constants.LIGHT_IDLE_TIMEOUT_MAX_FLEX -->
-     <integer name="device_idle_light_idle_to_max_flex_ms">900000</integer>
-@@ -85,7 +85,7 @@
+@@ -85,31 +85,31 @@
      <integer name="device_idle_motion_inactive_to_flex_ms">60000</integer>
  
      <!-- Default for DeviceIdleController.Constants.IDLE_AFTER_INACTIVE_TIMEOUT -->
@@ -94,8 +77,14 @@ index cc7b891b9377..35b38a1556d2 100644
 +    <integer name="device_idle_idle_after_inactive_to_ms">0</integer>
  
      <!-- Default for DeviceIdleController.Constants.IDLE_PENDING_TIMEOUT -->
-     <integer name="device_idle_idle_pending_to_ms">300000</integer>
-@@ -97,13 +97,13 @@
+-    <integer name="device_idle_idle_pending_to_ms">300000</integer>
++    <integer name="device_idle_idle_pending_to_ms">120000</integer>
+ 
+     <!-- Default for DeviceIdleController.Constants.MAX_IDLE_PENDING_TIMEOUT -->
+-    <integer name="device_idle_max_idle_pending_to_ms">600000</integer>
++    <integer name="device_idle_max_idle_pending_to_ms">240000</integer>
+ 
+     <!-- Default for DeviceIdleController.Constants.IDLE_PENDING_FACTOR -->
      <item name="device_idle_idle_pending_factor" format="float" type="integer">2.0</item>
  
      <!-- Default for DeviceIdleController.Constants.QUICK_DOZE_DELAY_TIMEOUT -->
@@ -104,14 +93,21 @@ index cc7b891b9377..35b38a1556d2 100644
  
      <!-- Default for DeviceIdleController.Constants.IDLE_TIMEOUT -->
 -    <integer name="device_idle_idle_to_ms">3600000</integer>
-+    <integer name="device_idle_idle_to_ms">14400000</integer>
++    <integer name="device_idle_idle_to_ms">21600000</integer>
  
      <!-- Default for DeviceIdleController.Constants.MAX_IDLE_TIMEOUT -->
 -    <integer name="device_idle_max_idle_to_ms">21600000</integer>
-+    <integer name="device_idle_max_idle_to_ms">14400000</integer>
++    <integer name="device_idle_max_idle_to_ms">28800000</integer>
  
      <!-- Default for DeviceIdleController.Constants.IDLE_FACTOR -->
      <item name="device_idle_idle_factor" format="float" type="integer">2.0</item>
+ 
+     <!-- Default for DeviceIdleController.Constants.MIN_TIME_TO_ALARM -->
+-    <integer name="device_idle_min_time_to_alarm_ms">3600000</integer>
++    <integer name="device_idle_min_time_to_alarm_ms">7200000</integer>
+ 
+     <!-- Default for DeviceIdleController.Constants.MAX_TEMP_APP_ALLOWLIST_DURATION_MS -->
+     <integer name="device_idle_max_temp_app_allowlist_duration_ms">300000</integer>
 diff --git a/data/sounds/AllAudio.mk b/data/sounds/AllAudio.mk
 index a3495209fba0..5e19ace9bd46 100644
 --- a/data/sounds/AllAudio.mk

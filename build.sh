@@ -4,7 +4,7 @@ set -eo pipefail # Quit on error and pipe failures
 trap 'echo -e "${RED}Error on line $LINENO: Command failed with exit code $?${NC}" >&2' ERR
 
 export WORKDIR=${OS:-}
-export BUILD_NUMBER=$(date +%Y%m%d)${BUILD_SUFFIX:-TG}
+export BUILD_NUMBER=$(date +%Y%m%d)${BUILD_SUFFIX:-X}
 TARGET_RELEASE=$(echo ${GOOGLE_BUILD_ID:-} | tr '[:upper:]' '[:lower:]'| cut -d. -f1)  # Used internally, not exported
 export RED='\033[0;31m'
 export GREEN='\033[0;33m'
@@ -100,7 +100,7 @@ export APPRISE_URLS=${APPRISE_URLS:-""}
 export DOCKER_MODE=${DOCKER_MODE:-false}
 
 # TGT already validated above, just process it
-IFS=', ' read -r -a targets <<< $(echo "$TGT" | tr '[:upper:]' '[:lower:]')
+IFS=', ' read -r -a targets <<< "$(echo "$TGT" | tr '[:upper:]' '[:lower:]')"
 success "Targets: ${targets[*]}"
 
 # Kernel device mappings
@@ -156,8 +156,10 @@ declare -A preinit_devices=(
     ["sunfish"]="sda5"
     ["bramble"]="sda10"
     ["redfin"]="sda10"
-    ["tangorpro"]="sda5"
+    ["tokay"]="sda10"
     ["caiman"]="sda10"
+    ["komodo"]="sda10"
+    ["comet"]="sda10"
 )
 
 # Parse command line options
@@ -217,7 +219,7 @@ if [[ $# -eq 0 ]]; then
   EXTRACT=true   # Extract vendor files
   ROM=true       # Build the ROM
   KERNEL=false   # Don't build kernel by default
-  ROOT_TYPE="magisk"
+  ROOT_TYPE="${ROOT_TYPE:-magisk}"
 fi
 
 # https://github.com/cawilliamson/rooted-graphene
@@ -260,7 +262,9 @@ function download_avbroot() {
   
   echo -e "${BLUE}Grabbing latest avbroot module ${NC}"
   for attempt in 1 2 3; do
-    if export avblatestver=$(curl --retry 3 --retry-delay 5 https://api.github.com/repos/chenxiaolong/avbroot/releases/latest -s | jq .name -r | sed 's/Version//g'); then
+    avblatestver=$(curl --retry 3 --retry-delay 5 https://api.github.com/repos/chenxiaolong/avbroot/releases/latest -s | jq .name -r | sed 's/Version//g')
+    if [[ -n "$avblatestver" ]]; then
+      export avblatestver
       export avblink="https://github.com/chenxiaolong/avbroot/releases/latest/download/avbroot-${avblatestver}-x86_64-unknown-linux-gnu.zip"
       if wget --tries=3 --timeout=30 "$avblink" -O /build_mods/avbroot/avbroot.zip; then
         unzip -o /build_mods/avbroot/avbroot.zip -d /build_mods/avbroot/
@@ -316,25 +320,15 @@ git config --global user.name "user"
 git config --global color.ui true
 
 # Setup our dirs
-if [[ -e /src/$WORKDIR ]]; then
-    echo -e "${GREEN}/src/$WORKDIR exists, skipping creation ${NC}"
-    if [[ "$OFFICIAL_BUILD" == true ]]; then
-        if [ "$AAPT2" == true ] && [ "$ROM" == true ]; then
-          echo -e "${YELLOW}Official build detected, cleaning /src/$WORKDIR/$OUT_DIR ${NC}"
-          rm -rf /src/$WORKDIR/$OUT_DIR
-          mkdir /src/$WORKDIR/$OUT_DIR
-        fi
-    fi
-else
+if [[ ! -e /src/$WORKDIR ]]; then
     echo -e "${YELLOW}/src/$WORKDIR/ not found, creating ${NC}"
-    mkdir /src/$WORKDIR
-    sudo chown -R $USR:$GRP /src/$WORKDIR
+    sudo mkdir -p /src/$WORKDIR
 fi
+sudo chown $USR:$GRP /src/$WORKDIR
 cd /src/$WORKDIR
 
-# Set perms
+# Set perms on build_mods (keys and other artifacts are written here during builds)
 echo -e "${GREEN}Setting permissions...${NC}"
-sudo chown -R $USR:$GRP /src
 sudo chown -R $USR:$GRP /build_mods
 
 # ============================================================================
@@ -345,7 +339,18 @@ sudo chown -R $USR:$GRP /build_mods
 if [[ "$SYNC" == true ]]; then
   log_step "Starting repository sync"
   cd /src/$WORKDIR
-  
+
+  # Auto-detect tag change and force a clean sync if the tag has changed since last build
+  LAST_TAG_FILE="/src/$WORKDIR/.last_built_tag"
+  if [[ -f "$LAST_TAG_FILE" ]]; then
+    LAST_TAG=$(cat "$LAST_TAG_FILE")
+    if [[ "$LAST_TAG" != "$TAG" ]]; then
+      warning "TAG changed ($LAST_TAG → $TAG) — forcing CLEAN_SYNC"
+      notify "TAG changed from $LAST_TAG to $TAG — triggering clean sync"
+      CLEAN_SYNC=true
+    fi
+  fi
+
   # Option to start completely fresh if CLEAN_SYNC is set
   if [[ "${CLEAN_SYNC:-false}" == "true" ]]; then
     echo -e "${YELLOW}CLEAN_SYNC requested - removing entire work directory${NC}"
@@ -362,7 +367,10 @@ if [[ "$SYNC" == true ]]; then
     fi
     cd /src/$WORKDIR
     if [[ -d ".repo" ]] && command -v repo &> /dev/null; then
-      repo forall -vc "git reset --hard" || true
+      if ! repo forall -vc "git reset --hard"; then
+        warning "repo reset failed — source tree may be dirty, patches could apply twice"
+        notify "Warning: repo reset failed before sync — consider setting CLEAN_SYNC=true"
+      fi
       repo forall -vc "git clean -ffdx" || true
     fi
   fi
@@ -387,6 +395,7 @@ if [[ "$SYNC" == true ]]; then
   # Sync it!
   echo -e "${BLUE}Syncing repo... ${NC}"
   repo_sync_until_success
+  echo "$TAG" > "$LAST_TAG_FILE"
   notify "Repo sync completed!"
 fi
 
@@ -456,6 +465,8 @@ if [[ "$EXTRACT" == true ]]; then
         notify "Vendor extraction failed for $target"
         exit 1
     fi
+    # adevtool marks unpacked firmware dirs read-only; restore write bit so they can be cleaned up on re-runs
+    sudo chmod -R u+w /src/$WORKDIR/vendor/adevtool/dl/unpacked/ 2>/dev/null || true
   done
   notify "Vendor files extracted for all targets"
 fi
@@ -515,11 +526,31 @@ if [[ "$CUSTOMIZE" == true ]]; then
   else
     echo -e "${YELLOW}Warning: fasten_seatbelt.ogg not found${NC}"
   fi
-  # patching will be handled by frameworks-base-patches-14.patch
-
   # Apply patches
-  apply_patch "frameworks/base" "/src/$WORKDIR/frameworks/base" "/build_mods/patches/$VERSION/frameworks-base-patches-$VERSION.patch"
-  apply_patch "build/make" "/src/$WORKDIR/build/make" "/build_mods/patches/$VERSION/build-make-patches-$VERSION.patch"
+  #
+  # frameworks-base:
+  #   config.xml          - dark mode default, battery saver trigger (35%), min brightness, default
+  #                         notification/ring volumes (0), NTP servers, animation scale (0.5x)
+  #   config_device_idle.xml - deep doze tuning for minimal idle drain:
+  #                         quick_doze_delay 60s→10s (deep doze within 10s of screen off)
+  #                         idle_pending 5min→2min, max_idle_pending 10min→4min (shorter maintenance windows)
+  #                         idle_to 1hr→6hr, max_idle 6hr→8hr (6hr first window, grows to 8hr)
+  #                         min_time_to_alarm 1hr→2hr (defer more alarms during idle)
+  #   AllAudio.mk         - include fasten_seatbelt.ogg notification sound
+  #   DevelopmentSettingsEnabler.java - dev options enabled by default
+  #   defaults.xml        - animation scales (50%), UI sounds off, vibrate on ring
+  #
+  # build/make:
+  #   handheld_product.mk - remove bundled GOS apps (Auditor, Calendar, Camera, etc.)
+  #   handheld_system.mk  - custom notification sound + ringtone defaults, bootanimation
+  # Patches are named {dir-path}.patch where hyphens map to path separators.
+  # e.g. frameworks-base.patch → frameworks/base
+  for patch_file in /build_mods/patches/$VERSION/*.patch; do
+    [[ -f "$patch_file" ]] || continue
+    dir_path="$(basename "$patch_file" .patch)"
+    target_dir="${dir_path//-//}"
+    apply_patch "$target_dir" "/src/$WORKDIR/$target_dir" "$patch_file"
+  done
 
   # Setup updates
   cat << EOF > packages/apps/Updater/res/values/config.xml
@@ -544,18 +575,14 @@ if [[ "$KEYS" == true ]]; then
   for target in "${targets[@]}"
   do
       if [[ -e /build_mods/keys/$target ]]; then
-          if [[ -e /src/$WORKDIR/keys/$target ]]; then
-              echo -e "${RED}Key directory exists for $target, not recreating or replacing! ${NC}"
-          else
-              echo -e "${BLUE}Copying keys for $target from build_mods ${NC}"
-              mkdir -p /src/$WORKDIR/keys/$target
-              cp -R /build_mods/keys/$target /src/$WORKDIR/keys/ 
-          fi
+          echo -e "${BLUE}Syncing keys for $target from build_mods ${NC}"
+          mkdir -p /src/$WORKDIR/keys/$target
+          cp -Rn /build_mods/keys/$target/. /src/$WORKDIR/keys/$target/
       fi
       # Generate keys & sign & encrypt
       if [[ -e /src/$WORKDIR/keys/$target ]]; then
-        if [[ $(ls /src/$WORKDIR/keys/$target/*.pk8 2>/dev/null | wc -l) -ge 7 ]]; then
-            echo -e "${GREEN}Keys for $target exist, skipping recreation ${NC}"
+        if [[ $(ls /src/$WORKDIR/keys/$target/*.pk8 2>/dev/null | wc -l) -ge 10 ]]; then
+            echo -e "${GREEN}Keys for $target exist ${NC}"
         fi
         if [[ -e /src/$WORKDIR/keys/$target/avb.pem ]]; then
             echo -e "${GREEN}AVB key exists for $target ${NC}"
@@ -579,16 +606,16 @@ if [[ "$KEYS" == true ]]; then
         echo -e "${BLUE}Generating $target keys ${NC}"
         mkdir -p /src/$WORKDIR/keys/$target
         cd /src/$WORKDIR/keys/$target
-        /src/$WORKDIR/development/tools/make_key releasekey '/CN=$CN/'
-        /src/$WORKDIR/development/tools/make_key platform '/CN=$CN/'
-        /src/$WORKDIR/development/tools/make_key shared '/CN=$CN/'
-        /src/$WORKDIR/development/tools/make_key media '/CN=$CN/'
-        /src/$WORKDIR/development/tools/make_key networkstack '/CN=$CN/'
-        /src/$WORKDIR/development/tools/make_key bluetooth '/CN=$CN/'
-        /src/$WORKDIR/development/tools/make_key sdk_sandbox '/CN=$CN/'
-        /src/$WORKDIR/development/tools/make_key gmscompat_lib '/CN=$CN/'
-        /src/$WORKDIR/development/tools/make_key nfc '/CN=$CN/'
-        /src/$WORKDIR/development/tools/make_key verity '/CN=$CN/'
+        /src/$WORKDIR/development/tools/make_key releasekey "/CN=$CN/"
+        /src/$WORKDIR/development/tools/make_key platform "/CN=$CN/"
+        /src/$WORKDIR/development/tools/make_key shared "/CN=$CN/"
+        /src/$WORKDIR/development/tools/make_key media "/CN=$CN/"
+        /src/$WORKDIR/development/tools/make_key networkstack "/CN=$CN/"
+        /src/$WORKDIR/development/tools/make_key bluetooth "/CN=$CN/"
+        /src/$WORKDIR/development/tools/make_key sdk_sandbox "/CN=$CN/"
+        /src/$WORKDIR/development/tools/make_key gmscompat_lib "/CN=$CN/"
+        /src/$WORKDIR/development/tools/make_key nfc "/CN=$CN/"
+        /src/$WORKDIR/development/tools/make_key verity "/CN=$CN/"
         cd /src/$WORKDIR
         openssl genrsa 4096 | openssl pkcs8 -topk8 -scrypt -out /src/$WORKDIR/keys/$target/avb.pem
         /src/$WORKDIR/external/avb/avbtool.py extract_public_key --key /src/$WORKDIR/keys/$target/avb.pem --output /src/$WORKDIR/keys/$target/avb_pkmd.bin
@@ -596,7 +623,6 @@ if [[ "$KEYS" == true ]]; then
         # Encrypt and re-sign the keys
         if [[ -z "$CERTPASS" ]]; then
           echo -e "${RED}Your keys are NOT encrypted! Set CERTPASS to encrypt! ${NC}"
-          export password="$CERTPASS"
         else
           echo -e "${GREEN}Encrypting your keys... ${NC}"
           /src/$WORKDIR/script/encrypt-keys /src/$WORKDIR/keys/$target
@@ -658,11 +684,10 @@ if [[ "$ROOT_TYPE" == "magisk" ]]; then
     # Magisk
     echo -e "${BLUE}Grabbing latest Magisk zip ${NC}"
     for attempt in 1 2 3; do
-        if export magiskapk=$(curl --retry 3 --retry-delay 5 https://api.github.com/repos/topjohnwu/Magisk/releases/latest -s | jq .name -r 2>/dev/null | sed 's/ /-/g'); then
-            if [ -n "$magiskapk" ] && wget --tries=3 --timeout=30 "https://github.com/topjohnwu/Magisk/releases/latest/download/${magiskapk}.apk" -O /build_mods/avbroot/Magisk.apk; then
-                echo -e "${GREEN}Magisk downloaded successfully${NC}"
-                break
-            fi
+        magiskapk=$(curl --retry 3 --retry-delay 5 https://api.github.com/repos/topjohnwu/Magisk/releases/latest -s | jq .name -r 2>/dev/null | sed 's/ /-/g')
+        if [[ -n "$magiskapk" ]] && wget --tries=3 --timeout=30 "https://github.com/topjohnwu/Magisk/releases/latest/download/${magiskapk}.apk" -O /build_mods/avbroot/Magisk.apk; then
+            echo -e "${GREEN}Magisk downloaded successfully${NC}"
+            break
         fi
         echo -e "${YELLOW}Download attempt $attempt failed, retrying...${NC}"
         sleep 10
@@ -674,7 +699,7 @@ fi
 # ============================================================================
 
 # Build Kernel
-if [ "$KERNEL" == true ] || [ "$ROOT_TYPE" == "kernelsu" ]; then
+if [ "$KERNEL" == true ]; then
   log_step "Building kernel"
   if [[ -e /src/kernel ]]; then
     echo -e "${YELLOW}Cleaning /src/kernel/*${NC}"
@@ -694,21 +719,12 @@ if [ "$KERNEL" == true ] || [ "$ROOT_TYPE" == "kernelsu" ]; then
     else
       BRANCH="$VERSION"
     fi
-    KVER="6.1"
     if [[ ! -e /src/kernel/$KTGT ]]; then
       mkdir -p /src/kernel/$KTGT
     fi
     cd /src/kernel/$KTGT
     repo init -u https://github.com/GrapheneOS/kernel_manifest-$MTGT.git -b $BRANCH
     repo_sync_until_success
-    # repo init -u https://github.com/GrapheneOS/kernel_manifest-shusky.git -b "refs/tags/$T" --depth=1 --git-lfs
-    # MOD IT
-    if [[ "$ROOT_TYPE" == "kernelsu" ]]; then
-      # Root via KernelSU
-      cd /src/kernel/$KTGT/aosp || exit 1
-      curl -LSs "https://raw.githubusercontent.com/tiann/KernelSU/main/kernel/setup.sh" | bash -
-      cd /src/kernel/$KTGT || exit 1
-    fi
     LTO=thin BUILD_CONFIG=aosp/build.config.$KTGT build/build.sh -j$(nproc)
     # Copy it over
     if [[ "$KTGT" == "barbet" ]]; then
@@ -807,6 +823,10 @@ if [ "$ROM" == true ]; then
     echo -e "${BLUE}Checking for script/finalize.sh...${NC}"
     ls -la script/finalize.sh 2>&1 || echo -e "${YELLOW}ls failed${NC}"
     
+    # Ensure releases dir is writable (may be root-owned from Docker or a prior run)
+    sudo mkdir -p /src/$WORKDIR/releases
+    sudo chown $USR:$GRP /src/$WORKDIR/releases
+
     # Sign and package...
     if [[ -f script/finalize.sh ]]; then
         # Set password environment variable for any key operations in finalize.sh (empty if no CERTPASS)
@@ -877,24 +897,29 @@ if [ "$ROM" == true ]; then
     # Fin
     echo -e "${GREEN}Built releases/$BUILD_NUMBER/release-$target-$BUILD_NUMBER ${NC}"
 
-    # PUSH TO UPDATE SERVER
-    if [[ "$PUSH" == true ]]; then
+    # Populate update server serve directory
+    log_step "Populating update server for $target"
+    SERVE_DIR="/src/$WORKDIR/releases/serve"
+    RELEASE_DIR="/src/$WORKDIR/releases/$BUILD_NUMBER/release-$target-$BUILD_NUMBER"
+    mkdir -p "$SERVE_DIR"
 
-      # Create list of files to be pushed to the update server
-      if [[ ! -f /src/$WORKDIR/releases/filesToPushToUpdateServer.txt ]]; then
-        touch /src/$WORKDIR/releases/filesToPushToUpdateServer.txt
-      fi
+    # Metadata files (small, always overwrite with latest)
+    for channel in stable beta alpha testing; do
+      [[ -f "$RELEASE_DIR/$target-$channel" ]] && cp -f "$RELEASE_DIR/$target-$channel" "$SERVE_DIR/"
+    done
 
-      # Add targets to the list
-      if grep -q "$target" "/src/$WORKDIR/releases/filesToPushToUpdateServer.txt" 2>/dev/null; then
-        echo -e "${YELLOW}$target found, skipping${NC}"
-      else
-        echo -e "$target-ota_update-$BUILD_NUMBER.zip\n$target-factory-$BUILD_NUMBER.zip\n$target-factory-$BUILD_NUMBER.zip.sig\n$target-testing\n$target-beta\n$target-stable\n" >> /src/$WORKDIR/releases/filesToPushToUpdateServer.txt
-      fi
-
-      # RSYNC
-      # rsync
+    # OTA zip — hard link to avoid duplicating large files; fall back to copy
+    OTA_ZIP="$RELEASE_DIR/$target-ota_update-$BUILD_NUMBER.zip"
+    if [[ -f "$OTA_ZIP" ]]; then
+      ln -f "$OTA_ZIP" "$SERVE_DIR/$target-ota_update-$BUILD_NUMBER.zip" 2>/dev/null || \
+        cp -f "$OTA_ZIP" "$SERVE_DIR/$target-ota_update-$BUILD_NUMBER.zip"
     fi
+
+    # Incremental OTAs if generated (available from second build onward)
+    for inc in "$RELEASE_DIR/$target-incremental-"*.zip; do
+      [[ -f "$inc" ]] && { ln -f "$inc" "$SERVE_DIR/$(basename "$inc")" 2>/dev/null || cp -f "$inc" "$SERVE_DIR/$(basename "$inc")"; }
+    done
+    notify "Update server populated for $target"
 
     if [[ -e /src/$WORKDIR/releases/$BUILD_NUMBER/release-$target-$BUILD_NUMBER/$target-factory-$BUILD_NUMBER.zip ]]; then
       notify "Factory image ready for $target at $(date)"
