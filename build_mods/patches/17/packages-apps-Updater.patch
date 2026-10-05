@@ -1,0 +1,38 @@
+diff --git a/res/xml/settings.xml b/res/xml/settings.xml
+--- a/res/xml/settings.xml
++++ b/res/xml/settings.xml
+@@ -19,6 +19,7 @@
+                 app:defaultValue="@string/channel_default" />
+ 
+         <SwitchPreferenceCompat app:key="use_security_preview_channel"
++                app:isPreferenceVisible="false"
+                 app:persistent="false"
+                 app:title="@string/use_security_preview_channel_title"
+                 app:summaryOn="@string/use_security_preview_channel_summary_on"
+diff --git a/src/app/seamlessupdate/client/BootReceiver.java b/src/app/seamlessupdate/client/BootReceiver.java
+--- a/src/app/seamlessupdate/client/BootReceiver.java
++++ b/src/app/seamlessupdate/client/BootReceiver.java
+@@ -15,9 +15,6 @@ public class BootReceiver extends BroadcastReceiver {
+             preferences.edit().putBoolean(Settings.KEY_WAITING_FOR_REBOOT, false).apply();
+             PeriodicJob.schedule(context);
+ 
+-            if (!preferences.contains(Settings.KEY_USE_SECURITY_PREVIEW_CHANNEL)) {
+-                NotificationHandler.showSetSecurityPreviewNotification(context);
+-            }
+         } else {
+             context.getPackageManager().setApplicationEnabledSetting(context.getPackageName(),
+                 PackageManager.COMPONENT_ENABLED_STATE_DISABLED, 0);
+diff --git a/src/app/seamlessupdate/client/Settings.java b/src/app/seamlessupdate/client/Settings.java
+--- a/src/app/seamlessupdate/client/Settings.java
++++ b/src/app/seamlessupdate/client/Settings.java
+@@ -56,7 +56,9 @@ public class Settings extends CollapsingToolbarBaseActivity {
+             case 0:
+                 return false;
+             case 1:
+-                return true;
++                // Builds from this update server already carry the preview patches and it
++                // has no separate preview channels, so the opt-in never changes the channel
++                return false;
+             default:
+                 return false;
+         }

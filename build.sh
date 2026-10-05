@@ -35,6 +35,9 @@ success() {
 # Helper function for notifications
 notify() {
     local message="$1"
+    if [[ "${DRY_RUN:-false}" == "true" ]]; then
+        return 0
+    fi
     if [[ -n "$APPRISE_URLS" ]]; then
         apprise -t "The Galley" -b "$message" || true
     fi
@@ -98,6 +101,8 @@ export GRP=${GRP:-$(id -gn)}
 export CN=${CN:-"GrapheneOS"}
 export APPRISE_URLS=${APPRISE_URLS:-""}
 export DOCKER_MODE=${DOCKER_MODE:-false}
+export SECURITY_PREVIEW=${SECURITY_PREVIEW:-false}
+export DRY_RUN=${DRY_RUN:-false}
 
 # TGT already validated above, just process it
 IFS=', ' read -r -a targets <<< "$(echo "$TGT" | tr '[:upper:]' '[:lower:]')"
@@ -162,30 +167,70 @@ declare -A preinit_devices=(
     ["comet"]="sda10"
 )
 
+# sha256 of the official GrapheneOS verified boot key for each device, from
+# https://grapheneos.org/install/cli#verified-boot-key-hash
+# Official OTAs are only used for the security preview merge if they are signed with it.
+declare -A official_avb_key_sha256=(
+    ["stallion"]="d8f879d10419eddc9fcda6280718be763f6bf12299e1f72df3ea8ad8a8eb7f80"
+    ["rango"]="55a2d44103e56d5ec65496399c417987ba77730e6488fc60ba058d09fc3caee3"
+    ["mustang"]="141d7fc32af7958a416f2661b37cf6f27bfb376fb5ce616aeaa27a82c7a04f74"
+    ["blazer"]="4e8ee8f717754052198ca6d2d3aaa232e2461b4293c0d6f297e519cc778de093"
+    ["frankel"]="3f7415ea26f5df5b14ea6d153256071a7a1af9ce7b0970b7311cc463c7ea02c7"
+    ["tegu"]="0508de44ee00bfb49ece32c418af1896391abde0f05b64f41bc9a2dfb589445b"
+    ["comet"]="af4d2c6e62be0fec54f0271b9776ff061dd8392d9f51cf6ab1551d346679e24c"
+    ["komodo"]="55d3c2323db91bb91f20d38d015e85112d038f6b6b5738fe352c1a80dba57023"
+    ["caiman"]="f729cab861da1b83fdfab402fc9480758f2ae78ee0b61c1f2137dd1ab7076e86"
+    ["tokay"]="9e6a8f3e0d761a780179f93acd5721ba1ab7c8c537c7761073c0a754b0e932de"
+    ["akita"]="096b8bd6d44527a24ac1564b308839f67e78202185cbff9cfdcb10e63250bc5e"
+    ["husky"]="896db2d09d84e1d6bb747002b8a114950b946e5825772a9d48ba7eb01d118c1c"
+    ["shiba"]="cd7479653aa88208f9f03034810ef9b7b0af8a9d41e2000e458ac403a2acb233"
+    ["felix"]="ee0c9dfef6f55a878538b0dbf7e78e3bc3f1a13c8c44839b095fe26dd5fe2842"
+    ["tangorpro"]="94df136e6c6aa08dc26580af46f36419b5f9baf46039db076f5295b91aaff230"
+    ["lynx"]="508d75dea10c5cbc3e7632260fc0b59f6055a8a49dd84e693b6d8899edbb01e4"
+    ["cheetah"]="bc1c0dd95664604382bb888412026422742eb333071ea0b2d19036217d49182f"
+    ["panther"]="3efe5392be3ac38afb894d13de639e521675e62571a8a9b3ef9fc8c44fd17fa1"
+    ["bluejay"]="08c860350a9600692d10c8512f7b8e80707757468e8fbfeea2a870c0a83d6031"
+    ["raven"]="439b76524d94c40652ce1bf0d8243773c634d2f99ba3160d8d02aa5e29ff925c"
+    ["oriole"]="f0a890375d1405e62ebfd87e8d3f475f948ef031bbf9ddd516d5f600a23677e8"
+)
+
 # Parse command line options
-OPTSTRING="fuckersh"
+OPTSTRING="fuckershpn"
 while getopts ${OPTSTRING} opt; do
   case ${opt} in
     f)
       KERNEL=true
+      STEP_SELECTED=true
       ;;
     u)
       AAPT2=true
+      STEP_SELECTED=true
       ;;
     c)
       CUSTOMIZE=true
+      STEP_SELECTED=true
       ;;
     k)
       KEYS=true
+      STEP_SELECTED=true
       ;;
     e)
       EXTRACT=true
+      STEP_SELECTED=true
       ;;
     r)
       ROM=true
+      STEP_SELECTED=true
       ;;
     s)
       SYNC=true
+      STEP_SELECTED=true
+      ;;
+    p)
+      SECURITY_PREVIEW=true
+      ;;
+    n)
+      DRY_RUN=true
       ;;
     h)
       HELP="
@@ -197,6 +242,8 @@ while getopts ${OPTSTRING} opt; do
         -c: Default: False; Whether or not to apply patches to customize your build
         -k: Default: False; Generate/move keys from "/build_mods/keys/'$target'"
         -r: Default: False; Build the rom!
+        -p: Default: False; Merge the GrapheneOS security preview release paired with TAG into the rom (same as SECURITY_PREVIEW=true)
+        -n: Default: False; Dry run, show what the selected steps would do and report on the security preview merge without changing anything (same as DRY_RUN=true)
       "
       echo "$HELP"
       exit 1
@@ -208,7 +255,8 @@ while getopts ${OPTSTRING} opt; do
   esac
 done
 
-if [[ $# -eq 0 ]]; then
+# -p and -n only change how steps run, so on their own they still mean "all steps"
+if [[ "$STEP_SELECTED" != true ]]; then
   echo "No args detected, assuming defaults (Docker mode - running all steps)"
   # echo $HELP
   DOCKER_MODE=true  # Flag for strict error handling
@@ -220,6 +268,35 @@ if [[ $# -eq 0 ]]; then
   ROM=true       # Build the ROM
   KERNEL=false   # Don't build kernel by default
   ROOT_TYPE="${ROOT_TYPE:-magisk}"
+fi
+
+# TAG can name a GrapheneOS release channel (stable, beta or alpha) instead of a tag or
+# branch. It is then resolved on every run to the release the official update server is
+# offering on that channel, so scheduled builds follow new releases by themselves.
+RELEASE_CHANNEL=stable
+if [[ "$TAG" =~ ^(stable|beta|alpha)$ ]]; then
+  RELEASE_CHANNEL="$TAG"
+  log_step "Resolving the current $RELEASE_CHANNEL release"
+  resolved_tag=""
+  for target in "${targets[@]}"; do
+    # Channel metadata is "BUILD TIMESTAMP DEVICE CHANNEL"
+    read -r channel_build _ channel_device channel_name \
+      <<< "$(curl -fsS --retry 5 --retry-delay 10 "https://releases.grapheneos.org/$target-$RELEASE_CHANNEL" 2>/dev/null || true)"
+    if [[ ! "$channel_build" =~ ^[0-9]{10}$ || "$channel_device" != "$target" || "$channel_name" != "$RELEASE_CHANNEL" ]]; then
+      error "Could not read the $RELEASE_CHANNEL release for $target from releases.grapheneos.org"
+      notify "Could not resolve the $RELEASE_CHANNEL release for $target, build stopped"
+      exit 1
+    fi
+    echo "  $target: $channel_build"
+    if [[ -n "$resolved_tag" && "$channel_build" != "$resolved_tag" ]]; then
+      warning "Targets are on different releases, building the newest one for all of them"
+    fi
+    if [[ -z "$resolved_tag" || "$channel_build" -gt "$resolved_tag" ]]; then
+      resolved_tag="$channel_build"
+    fi
+  done
+  success "TAG=$TAG resolved to $resolved_tag"
+  export TAG="$resolved_tag"
 fi
 
 # https://github.com/cawilliamson/rooted-graphene
@@ -297,6 +374,13 @@ function check_build_environment() {
   fi
 }
 
+# True when the source tree was last synced for a different VERSION
+function synced_version_changed() {
+  local last
+  last=$(cat "/src/$WORKDIR/.last_built_version" 2>/dev/null) || return 1
+  [[ "$last" != "$VERSION" ]]
+}
+
 # Function to apply patches
 function apply_patch() {
   local patch_name="$1"
@@ -313,6 +397,512 @@ function apply_patch() {
     exit 1
   fi
 }
+
+# ============================================================================
+# SECURITY PREVIEW MERGE
+# ============================================================================
+# GrapheneOS security preview releases (build number = release tag + 1) carry
+# Android Security Bulletin patches that are still under embargo, so they only
+# exist as binaries. A preview is the regular release it is paired with plus
+# those patches and nothing else, which makes the files that differ between
+# the two official OTAs exactly the patched ones. Those files are copied over
+# the same paths in our unsigned target_files; everything else stays built
+# from source and the result is signed with our own keys as usual.
+#
+# TAG has to be the release tag the preview is paired with (or a release channel,
+# which resolves to one), otherwise official and local files would not line up.
+# The kernel, dtbo, pvmfw and firmware are never taken from the preview.
+
+# Official OTAs are kept here; GrapheneOS removes old releases from its server
+SP_CACHE_DIR="/src/$WORKDIR/releases/official"
+declare -A sp_status
+
+# Where each unpacked official partition or ramdisk lives in target_files
+SP_TF_MAP='s#^\./system/system/#SYSTEM/#; s#^\./system/#ROOT/#; s#^\./system_ext/#SYSTEM_EXT/#; s#^\./product/#PRODUCT/#; s#^\./vendor/#VENDOR/#; s#^\./system_dlkm/#SYSTEM_DLKM/#; s#^\./vendor_dlkm/#VENDOR_DLKM/#; s#^\./boot/#BOOT/RAMDISK/#; s#^\./init_boot/#INIT_BOOT/RAMDISK/#; s#^\./vendor_boot/#VENDOR_BOOT/RAMDISK/#; s#^\./vendor_kernel_boot/#VENDOR_KERNEL_BOOT/RAMDISK/#'
+
+# Read one key from the metadata of an OTA zip
+function sp_ota_metadata() {
+  unzip -p "$1" META-INF/com/android/metadata 2>/dev/null | sed -n "s/[[:space:]]*$//; s/^$2=//p"
+}
+
+# Download a file from the GrapheneOS release server into the cache
+function sp_download() {
+  local file="$1" code
+  if [[ -f "$SP_CACHE_DIR/$file" ]]; then
+    echo -e "${GREEN}$file already downloaded${NC}"
+    return 0
+  fi
+  code=$(curl -s -o /dev/null -I -w '%{http_code}' --retry 3 --retry-delay 5 "https://releases.grapheneos.org/$file")
+  if [[ "$code" != "200" ]]; then
+    warning "$file is not available from releases.grapheneos.org (HTTP $code)"
+    return 1
+  fi
+  echo -e "${BLUE}Downloading $file${NC}"
+  if ! curl -fsSL --retry 5 --retry-delay 10 -C - -o "$SP_CACHE_DIR/$file.part" "https://releases.grapheneos.org/$file"; then
+    warning "Download of $file failed"
+    return 1
+  fi
+  mv "$SP_CACHE_DIR/$file.part" "$SP_CACHE_DIR/$file"
+}
+
+# Write the public key a vbmeta image is signed with to $2 and print its sha256
+function sp_avb_key_sha256() {
+  local img="$1" out="$2" auth offset size
+  [[ "$(head -c 4 "$img")" == "AVB0" ]] || return 1
+  # Big-endian u64 header fields; the key offset is relative to the auxiliary block
+  auth=$((16#$(od -An -tx1 -j12 -N8 "$img" | tr -d ' \n')))
+  offset=$((16#$(od -An -tx1 -j64 -N8 "$img" | tr -d ' \n')))
+  size=$((16#$(od -An -tx1 -j72 -N8 "$img" | tr -d ' \n')))
+  dd if="$img" of="$out" bs=1 skip=$((256 + auth + offset)) count="$size" status=none || return 1
+  sha256sum "$out" | cut -d' ' -f1
+}
+
+# Check that an OTA zip is a genuine GrapheneOS release for $target: vbmeta must be
+# signed with the official verified boot key and every partition must match vbmeta
+function sp_verify_official() {
+  local zip="$1" target="$2" dir="$SP_WORK/verify" hash
+  rm -rf "$dir"
+  mkdir -p "$dir" || return 1
+  if ! /build_mods/avbroot/avbroot ota extract --input "$zip" --directory "$dir" --partition vbmeta > "$dir/avbroot.log" 2>&1; then
+    tail -n 5 "$dir/avbroot.log"
+    return 1
+  fi
+  hash=$(sp_avb_key_sha256 "$dir/vbmeta.img" "$dir/avb_pkmd.bin")
+  if [[ -z "$hash" || "$hash" != "${official_avb_key_sha256[$target]}" ]]; then
+    error "$(basename "$zip") is not signed with the official GrapheneOS key for $target"
+    return 1
+  fi
+  if ! /build_mods/avbroot/avbroot ota verify --input "$zip" --public-key-avb "$dir/avb_pkmd.bin" > "$dir/avbroot.log" 2>&1; then
+    tail -n 5 "$dir/avbroot.log"
+    return 1
+  fi
+}
+
+# Unpack the OS partitions and ramdisks of an OTA zip into $2/tree and hash every file
+function sp_extract_trees() {
+  local zip="$1" dest="$2" part debugfs
+  debugfs=$(command -v debugfs || echo "/src/$WORKDIR/out/host/linux-x86/bin/debugfs_static")
+  mkdir -p "$dest/img" "$dest/tree" || return 1
+  /build_mods/avbroot/avbroot ota extract --input "$zip" --directory "$dest/img" --all > /dev/null 2>&1 || return 1
+
+  for part in system system_ext product vendor system_dlkm vendor_dlkm; do
+    [[ -f "$dest/img/$part.img" ]] || continue
+    # ext4 superblock magic
+    if [[ "$(od -An -tx1 -j1080 -N2 "$dest/img/$part.img" | tr -d ' \n')" != "53ef" ]]; then
+      warning "$part.img is not an ext4 image"
+      return 1
+    fi
+    mkdir -p "$dest/tree/$part"
+    # rdump complains about every chown when it isn't root; only the content matters here
+    "$debugfs" -R "rdump / $dest/tree/$part" "$dest/img/$part.img" > /dev/null 2>&1
+  done
+
+  for part in boot init_boot vendor_boot vendor_kernel_boot; do
+    [[ -f "$dest/img/$part.img" ]] || continue
+    mkdir -p "$dest/img/$part.d"
+    (cd "$dest/img/$part.d" && /build_mods/avbroot/avbroot boot unpack -q -i "../$part.img") > /dev/null 2>&1 || return 1
+    [[ -f "$dest/img/$part.d/ramdisk.img.0" ]] || continue
+    # Any further ramdisks are vendor ramdisk fragments, which have their own place in target_files
+    if [[ -e "$dest/img/$part.d/ramdisk.img.1" ]]; then
+      warning "$part.img has more than one ramdisk"
+      return 1
+    fi
+    mkdir -p "$dest/tree/$part"
+    (cd "$dest/img/$part.d" && /build_mods/avbroot/avbroot cpio unpack -q -i ramdisk.img.0 --output-tree "$dest/tree/$part") > /dev/null 2>&1 || return 1
+  done
+
+  for part in system system_ext product vendor vendor_boot; do
+    if [[ -z "$(ls -A "$dest/tree/$part" 2>/dev/null)" ]]; then
+      warning "Could not unpack $part from $(basename "$zip")"
+      return 1
+    fi
+  done
+
+  sha256sum < "$dest/img/boot.d/kernel.img" > "$dest/kernel.sha256" || return 1
+  rm -rf "$dest/img"
+  (cd "$dest/tree" && find . -type f -print0 | sort -z | xargs -0 -r sha256sum) > "$dest/files.sha256" || return 1
+  (cd "$dest/tree" && find . -type l -printf '%p -> %l\n' | sort) > "$dest/symlinks.txt"
+}
+
+# Digest of an APK's content that doesn't depend on who signed it
+function sp_apk_digest() {
+  unzip -lv "$1" 2>/dev/null \
+    | awk 'length($7) == 8 && $7 ~ /^[0-9a-f]+$/ && $8 !~ /^META-INF\/[^\/]*\.(MF|SF|RSA|DSA|EC)$/ { print $7, $8 }' \
+    | sort | sha256sum | cut -d' ' -f1
+}
+
+# The merge only makes sense if target_files was built from the release the preview is based on
+function sp_check_base() {
+  local tf="$1" fingerprint="$2" official_id ours_id synced_tag
+  synced_tag=$(cat "/src/$WORKDIR/.last_built_tag" 2>/dev/null)
+  if [[ "$synced_tag" != "$TAG" ]]; then
+    warning "The source tree was last synced to '$synced_tag', not $TAG"
+    return 1
+  fi
+  official_id=$(echo "$fingerprint" | cut -d/ -f4)
+  ours_id=$(unzip -p "$tf" SYSTEM/build.prop 2>/dev/null | sed -n 's/^ro\.build\.id=//p')
+  if [[ -z "$ours_id" || "$ours_id" != "$official_id" ]]; then
+    warning "$(basename "$tf") is build ${ours_id:-unknown} but the official release is $official_id"
+    return 1
+  fi
+}
+
+# Print the first column of a list file, at most $2 entries (0 for all of them)
+function sp_print_list() {
+  awk -F'\t' -v max="$2" '
+    max == 0 || NR <= max { print "  " $1 }
+    END { if (max > 0 && NR > max) print "  ... and " NR - max " more, see the full report" }
+  ' "$1"
+}
+
+# Print the merge report; uses the variables of sp_merge, which is the only caller.
+# $1 limits how many entries of each file list are printed (0 for all of them).
+function sp_report() {
+  local max="$1" list
+  echo "Security preview merge report for $target ($(date -u '+%Y-%m-%d %H:%M UTC'))"
+  echo "  base release:      $base ($fp_base)"
+  echo "  security preview:  $preview"
+  if [[ -n "$tf" ]]; then
+    echo "  target_files:      $tf"
+    echo "  built from base:   $([[ "$base_ok" == true ]] && echo yes || echo "NO - comparison is only indicative")"
+  else
+    echo "  target_files:      none found, official releases compared with each other only"
+  fi
+  echo
+  echo "Files that differ between the two official releases: $(wc -l < "$SP_WORK/diff.tsv")"
+  echo "  taken from the preview:                 $(wc -l < "$SP_WORK/take.tsv")"
+  if [[ -n "$tf" ]]; then
+    echo "    ours matched the official base:       $clean"
+    echo "    ours differed from the official base: $diverged"
+    echo "    not compared (APEX):                  $uncompared"
+  fi
+  echo "  ours kept, build metadata:              $(wc -l < "$SP_WORK/noise.tsv")"
+  echo "  ours kept, Updater:                     $(wc -l < "$SP_WORK/kept.tsv")"
+  echo "  not in our build, removed apps:         $(wc -l < "$SP_WORK/absent_app.tsv")"
+  echo "  not in our build, unexpected:           $(wc -l < "$SP_WORK/absent_other.tsv")"
+  echo "  tied to signing keys, blocks the merge: $(wc -l < "$SP_WORK/protected.tsv")"
+  echo "  kernel modules, never merged:           $(wc -l < "$SP_WORK/kernel.tsv")"
+  echo "  kernel image differs:                   $([[ "$kernel_changed" == true ]] && echo "YES, not merged" || echo no)"
+  for list in diverged absent_other protected kernel kept; do
+    [[ -s "$SP_WORK/$list.tsv" ]] || continue
+    echo
+    case "$list" in
+      diverged) echo "Ours differed from the official base (our changes to these files are replaced by the preview version):" ;;
+      absent_other) echo "In the official releases but not in our build:" ;;
+      protected) echo "Tied to signing keys:" ;;
+      kernel) echo "Kernel modules that differ (not merged):" ;;
+      kept) echo "Changed in the preview but kept from our build:" ;;
+    esac
+    sp_print_list "$SP_WORK/$list.tsv" "$max"
+  done
+  if [[ -s "$SP_WORK/prop-changes.txt" ]]; then
+    echo
+    echo "Property changes in the preview that are NOT merged:"
+    sp_print_list "$SP_WORK/prop-changes.txt" "$max"
+  fi
+  if [[ "$max" -eq 0 ]]; then
+    echo
+    echo "Taken from the preview:"
+    sp_print_list "$SP_WORK/take.tsv" 0
+  fi
+}
+
+# Returns 0 when the preview was merged (or, in a dry run, fully analysed), 1 when it was
+# not and target_files is untouched, 2 when it failed after target_files was rewritten
+function sp_merge() {
+  local target="$1" tf="$2"
+  local base="$TAG" preview latest file fp_base fp_preview base_ok=true kernel_changed=false
+  local kind opath tfpath list
+  local clean=0 diverged=0 uncompared=0
+  local report prop_noise_re noise_re protected_re kernel_re keep_re
+
+  if [[ ! "$TAG" =~ ^[0-9]{10}$ ]]; then
+    warning "SECURITY_PREVIEW needs TAG to be a release tag or a release channel like stable, not '$TAG'"
+    return 1
+  fi
+  if [[ -z "${official_avb_key_sha256[$target]:-}" ]]; then
+    warning "No official verified boot key hash is known for $target"
+    return 1
+  fi
+  preview=$((10#$base + 1))
+  report="$SP_CACHE_DIR/$target-security-preview-$preview.txt"
+
+  latest=$(curl -fsS --retry 3 "https://releases.grapheneos.org/$target-$RELEASE_CHANNEL-security-preview" 2>/dev/null | cut -d' ' -f1)
+  if [[ -n "$latest" && "$latest" != "$preview" ]]; then
+    warning "The current $RELEASE_CHANNEL security preview for $target is $latest, not $preview (TAG=$RELEASE_CHANNEL follows releases automatically)"
+    notify "The current security preview for $target is $latest, TAG $base does not match it"
+  fi
+
+  download_avbroot || return 1
+  chmod -R u+w "$SP_WORK" 2>/dev/null
+  rm -rf "$SP_WORK"
+  mkdir -p "$SP_WORK" || return 1
+
+  # Preview first, there is no point fetching the base if this release has no preview
+  for file in "$target-ota_update-$preview.zip" "$target-ota_update-$base.zip"; do
+    sp_download "$file" || return 1
+    echo -e "${BLUE}Verifying $file${NC}"
+    if ! sp_verify_official "$SP_CACHE_DIR/$file" "$target"; then
+      mv -f "$SP_CACHE_DIR/$file" "$SP_CACHE_DIR/$file.rejected"
+      warning "$file failed verification (kept as $file.rejected)"
+      return 1
+    fi
+  done
+
+  # A preview has the same fingerprint as its base apart from the build number
+  fp_base=$(sp_ota_metadata "$SP_CACHE_DIR/$target-ota_update-$base.zip" post-build)
+  fp_preview=$(sp_ota_metadata "$SP_CACHE_DIR/$target-ota_update-$preview.zip" post-build)
+  if [[ -z "$fp_base" || "${fp_base/$base/}" != "${fp_preview/$preview/}" ]]; then
+    warning "$preview does not look like the security preview of $base ($fp_base vs $fp_preview)"
+    return 1
+  fi
+
+  if [[ -n "$tf" ]] && ! sp_check_base "$tf" "$fp_base"; then
+    if [[ "$DRY_RUN" != "true" ]]; then
+      return 1
+    fi
+    base_ok=false
+    warning "Dry run: carrying on, but the comparison with $(basename "$tf") is only indicative"
+  fi
+
+  echo -e "${BLUE}Unpacking official $base and $preview${NC}"
+  sp_extract_trees "$SP_CACHE_DIR/$target-ota_update-$base.zip" "$SP_WORK/base" || return 1
+  sp_extract_trees "$SP_CACHE_DIR/$target-ota_update-$preview.zip" "$SP_WORK/preview" || return 1
+
+  # sha256sum lines are a 64 character hash, two spaces, then the path
+  awk '
+    FNR == NR { hash[substr($0, 67)] = substr($0, 1, 64); next }
+    {
+      name = substr($0, 67)
+      if (!(name in hash)) print "added\t" name
+      else if (hash[name] != substr($0, 1, 64)) print "changed\t" name
+      delete hash[name]
+    }
+    END { for (name in hash) print "removed\t" name }
+  ' "$SP_WORK/base/files.sha256" "$SP_WORK/preview/files.sha256" > "$SP_WORK/diff.tsv"
+
+  # New or removed files would also need filesystem_config entries, which isn't handled
+  if grep -qv '^changed' "$SP_WORK/diff.tsv" || ! cmp -s "$SP_WORK/base/symlinks.txt" "$SP_WORK/preview/symlinks.txt"; then
+    warning "$preview adds or removes files compared to $base, which the merge can't handle:"
+    grep -v '^changed' "$SP_WORK/diff.tsv" | head -n 20
+    diff "$SP_WORK/base/symlinks.txt" "$SP_WORK/preview/symlinks.txt" | head -n 20
+    return 1
+  fi
+  cmp -s "$SP_WORK/base/kernel.sha256" "$SP_WORK/preview/kernel.sha256" || kernel_changed=true
+
+  # Rebuilt for every release whatever the source, ours are the right ones to keep
+  noise_re='(^|/)build\.prop$|^VENDOR_BOOT/RAMDISK/prop\.default$|/etc/security/fsverity/BuildManifest[^/]*$'
+  # Tied to signing keys; signing only knows how to rewrite the ones from our own build
+  protected_re='/etc/selinux/[^/]*mac_permissions\.xml$|/etc/security/otacerts\.zip$|/etc/security/apex/|/etc/security/avb/|/etc/security/fsverity/[^/]*\.der$|/etc/update_engine/|(^|/)adb_keys$'
+  # Kernel modules only work with the kernel they were built for
+  kernel_re='^(SYSTEM_DLKM|VENDOR_DLKM|VENDOR_KERNEL_BOOT)/'
+  # The official Updater points at the official update server. Its compiled code is
+  # still taken, that depends on the dex in the APK and not on the config.
+  keep_re='/Updater/Updater\.apk$'
+
+  for list in noise protected kernel absent_app absent_other kept take diverged; do
+    : > "$SP_WORK/$list.tsv"
+  done
+  if [[ -n "$tf" ]]; then
+    unzip -Z1 "$tf" > "$SP_WORK/ours.lst" || return 1
+  fi
+  while IFS=$'\t' read -r kind opath; do
+    tfpath=$(echo "$opath" | sed -E "$SP_TF_MAP")
+    if [[ "$tfpath" =~ $noise_re ]]; then
+      list=noise
+    elif [[ "$tfpath" =~ $protected_re ]]; then
+      list=protected
+    elif [[ "$tfpath" =~ $kernel_re ]]; then
+      list=kernel
+    elif [[ -n "$tf" ]] && ! grep -Fxq -- "$tfpath" "$SP_WORK/ours.lst"; then
+      # Apps dropped by our patches are expected to be missing, anything else is not
+      if [[ "$tfpath" =~ /(app|priv-app)/ ]]; then list=absent_app; else list=absent_other; fi
+    elif [[ "$tfpath" =~ $keep_re ]]; then
+      list=kept
+    else
+      list=take
+    fi
+    printf '%s\t%s\n' "$tfpath" "$opath" >> "$SP_WORK/$list.tsv"
+  done < "$SP_WORK/diff.tsv"
+
+  # The prop files always differ by build number, date and uuid. Any other difference
+  # is a real change that is being left behind by keeping our own.
+  prop_noise_re='^ro\.([a-z_]+\.)?build\.(date|date\.utc|uuid)='
+  : > "$SP_WORK/prop-changes.txt"
+  while IFS=$'\t' read -r tfpath opath; do
+    [[ "$tfpath" =~ (build\.prop|prop\.default)$ ]] || continue
+    diff <(sed "s/$base/N/g" "$SP_WORK/base/tree/$opath" | grep -vE "$prop_noise_re") \
+         <(sed "s/$preview/N/g" "$SP_WORK/preview/tree/$opath" | grep -vE "$prop_noise_re") \
+      | grep '^[<>]' | sed "s|^|$tfpath: |" >> "$SP_WORK/prop-changes.txt"
+  done < "$SP_WORK/noise.tsv"
+
+  # See how our build of each file compares to the official base. Anything that differs
+  # is either one of our own changes or a build that doesn't reproduce; either way the
+  # preview version replaces it, so it is worth listing.
+  if [[ -n "$tf" && -s "$SP_WORK/take.tsv" ]]; then
+    if cut -f1 "$SP_WORK/take.tsv" | grep -q '[][*?\\]'; then
+      warning "Changed file names contain characters unzip would treat as patterns"
+      return 1
+    fi
+    mkdir -p "$SP_WORK/ours"
+    cut -f1 "$SP_WORK/take.tsv" | xargs -d '\n' unzip -q -o "$tf" -d "$SP_WORK/ours"
+    while IFS=$'\t' read -r tfpath opath; do
+      if [[ ! -f "$SP_WORK/ours/$tfpath" ]]; then
+        warning "Could not read $tfpath from $(basename "$tf")"
+        return 1
+      fi
+      case "$tfpath" in
+        *.apex|*.capex)
+          # Signed inside and out, so there is no cheap way to compare the content
+          uncompared=$((uncompared + 1))
+          ;;
+        *.apk)
+          if [[ "$(sp_apk_digest "$SP_WORK/ours/$tfpath")" == "$(sp_apk_digest "$SP_WORK/base/tree/$opath")" ]]; then
+            clean=$((clean + 1))
+          else
+            diverged=$((diverged + 1))
+            echo "$tfpath" >> "$SP_WORK/diverged.tsv"
+          fi
+          ;;
+        *)
+          if cmp -s "$SP_WORK/ours/$tfpath" "$SP_WORK/base/tree/$opath"; then
+            clean=$((clean + 1))
+          else
+            diverged=$((diverged + 1))
+            echo "$tfpath" >> "$SP_WORK/diverged.tsv"
+          fi
+          ;;
+      esac
+    done < "$SP_WORK/take.tsv"
+  fi
+
+  sp_report 0 > "$report"
+  # The console gets the same report with the long lists cut short
+  sp_report 20
+  echo "Full report: $report"
+
+  if [[ -s "$SP_WORK/protected.tsv" ]]; then
+    warning "$preview changes files that are tied to signing keys, not merging"
+    return 1
+  fi
+  if [[ "$base_ok" == true && -s "$SP_WORK/absent_other.tsv" ]]; then
+    warning "The official releases have changed files our build doesn't have, not merging"
+    return 1
+  fi
+  if [[ ! -s "$SP_WORK/take.tsv" ]]; then
+    warning "Nothing to merge from $preview"
+    return 1
+  fi
+  # A handful of differences are our own patches. If a large share of our build differs
+  # from the official base it isn't reproducing the official build, and compiled code
+  # from the preview can't be assumed to match the rest of the system.
+  if [[ "$base_ok" == true && $((diverged * 4)) -gt $((clean + diverged)) ]]; then
+    warning "$diverged of $((clean + diverged)) compared files differ from the official $base, not merging"
+    return 1
+  fi
+  if [[ "$kernel_changed" == true || -s "$SP_WORK/kernel.tsv" || -s "$SP_WORK/prop-changes.txt" ]]; then
+    warning "$preview has kernel or property changes that are not merged (see report)"
+  fi
+
+  SP_RESULT="$preview ($(wc -l < "$SP_WORK/take.tsv") files)"
+  if [[ "$DRY_RUN" == "true" ]]; then
+    return 0
+  fi
+
+  echo -e "${BLUE}Updating $(basename "$tf") with $SP_RESULT${NC}"
+  while IFS=$'\t' read -r tfpath opath; do
+    mkdir -p "$SP_WORK/stage/$(dirname "$tfpath")" || return 1
+    cp -l "$SP_WORK/preview/tree/$opath" "$SP_WORK/stage/$tfpath" || return 1
+  done < "$SP_WORK/take.tsv"
+  # zip writes a new archive and swaps it in at the end, so a failure here leaves the old one
+  if ! (cd "$SP_WORK/stage" && zip -q -r -D -X "$tf" .); then
+    warning "Could not update $(basename "$tf")"
+    return 1
+  fi
+  # Read every replaced file back out to be sure target_files has what the preview has
+  mkdir -p "$SP_WORK/readback"
+  cut -f1 "$SP_WORK/take.tsv" | xargs -d '\n' unzip -q -o "$tf" -d "$SP_WORK/readback"
+  while IFS=$'\t' read -r tfpath opath; do
+    if ! cmp -s "$SP_WORK/readback/$tfpath" "$SP_WORK/stage/$tfpath"; then
+      warning "$tfpath in $(basename "$tf") does not match the preview after the update"
+      return 2
+    fi
+  done < "$SP_WORK/take.tsv"
+  cp -f "$report" "$(dirname "$tf")/" || true
+}
+
+function security_preview_merge() {
+  local rc=0
+  SP_RESULT=""
+  SP_WORK="$SP_CACHE_DIR/work-$1"
+  mkdir -p "$SP_CACHE_DIR" || return 1
+  sp_merge "$@" || rc=$?
+  # debugfs recreates read-only directories as they are in the images
+  chmod -R u+w "$SP_WORK" 2>/dev/null
+  rm -rf "$SP_WORK"
+  return $rc
+}
+
+# ============================================================================
+# DRY RUN
+# ============================================================================
+# Says what the selected steps would do and stops before anything is synced,
+# patched, built, signed or published. With SECURITY_PREVIEW the official OTAs
+# are still downloaded and compared against the most recent target_files, since
+# that report is the point of a dry run.
+if [[ "$DRY_RUN" == "true" ]]; then
+  log_step "DRY RUN: nothing will be synced, patched, built, signed or published"
+  echo "  OS=$OS TAG=$TAG VERSION=$VERSION BUILD_NUMBER=$BUILD_NUMBER SECURITY_PREVIEW=$SECURITY_PREVIEW"
+
+  if [[ "$SYNC" == true ]]; then
+    last_tag=$(cat "/src/$WORKDIR/.last_built_tag" 2>/dev/null || true)
+    if [[ "${CLEAN_SYNC:-false}" == "true" ]] || synced_version_changed; then
+      warning "Would wipe /src/$WORKDIR and do a clean sync of $TAG (last synced: ${last_tag:-nothing})"
+    else
+      echo "Would sync $TAG in place (last synced: ${last_tag:-nothing})"
+    fi
+    if git ls-remote --exit-code https://github.com/GrapheneOS/platform_manifest.git "refs/tags/$TAG" "refs/heads/$TAG" > /dev/null 2>&1; then
+      success "$TAG exists in GrapheneOS/platform_manifest"
+    else
+      warning "$TAG was not found in GrapheneOS/platform_manifest"
+    fi
+  fi
+  [[ "$AAPT2" == true ]] && echo "Would build aapt2"
+  [[ "$EXTRACT" == true ]] && echo "Would extract vendor files for: ${targets[*]}"
+  if [[ "$CUSTOMIZE" == true ]]; then
+    echo "Would replace the hosts file, boot animation, notification sound and Updater config, and apply:"
+    for patch_file in /build_mods/patches/$VERSION/*.patch; do
+      [[ -f "$patch_file" ]] && echo "  $patch_file"
+    done
+  fi
+  if [[ "$KEYS" == true ]]; then
+    for target in "${targets[@]}"; do
+      if [[ -e "/build_mods/keys/$target" || -e "/src/$WORKDIR/keys/$target" ]]; then
+        echo "Would use the existing keys for $target"
+      else
+        warning "Would generate NEW keys for $target"
+      fi
+    done
+  fi
+  [[ "$KERNEL" == true ]] && echo "Would build kernels for: ${targets[*]}"
+
+  if [[ "$ROM" == true ]]; then
+    for target in "${targets[@]}"; do
+      echo "Would build, sign and publish $target as $BUILD_NUMBER${ROOT_TYPE:+ (root: $ROOT_TYPE)}"
+      if [[ "$SECURITY_PREVIEW" == "true" ]]; then
+        log_step "Security preview dry run for $target"
+        # Today's target_files doesn't exist yet, so compare against the newest one there is
+        latest_tf=$(ls -1 /src/$WORKDIR/releases/*/$target-target_files.zip 2>/dev/null | sort | tail -n 1 || true)
+        if security_preview_merge "$target" "$latest_tf"; then
+          success "Security preview $SP_RESULT checks out for $target, a real run merges it into the target_files it builds"
+        else
+          warning "Security preview could NOT be merged for $target, a real run would continue without it"
+        fi
+      fi
+    done
+  fi
+  exit 0
+fi
 
 # Set git opts
 git config --global user.email "user@domain.com"
@@ -340,15 +930,17 @@ if [[ "$SYNC" == true ]]; then
   log_step "Starting repository sync"
   cd /src/$WORKDIR
 
-  # Auto-detect tag change and force a clean sync if the tag has changed since last build
+  # A new tag or branch of the same Android version syncs in place, like a moving branch
+  # always has. Only a change of VERSION since the last sync forces a clean one.
   LAST_TAG_FILE="/src/$WORKDIR/.last_built_tag"
-  if [[ -f "$LAST_TAG_FILE" ]]; then
-    LAST_TAG=$(cat "$LAST_TAG_FILE")
-    if [[ "$LAST_TAG" != "$TAG" ]]; then
-      warning "TAG changed ($LAST_TAG → $TAG) — forcing CLEAN_SYNC"
-      notify "TAG changed from $LAST_TAG to $TAG — triggering clean sync"
-      CLEAN_SYNC=true
-    fi
+  LAST_VERSION_FILE="/src/$WORKDIR/.last_built_version"
+  if [[ -f "$LAST_TAG_FILE" && "$(cat "$LAST_TAG_FILE")" != "$TAG" ]]; then
+    echo -e "${BLUE}TAG changed ($(cat "$LAST_TAG_FILE") → $TAG), syncing in place${NC}"
+  fi
+  if synced_version_changed; then
+    warning "VERSION changed ($(cat "$LAST_VERSION_FILE") → $VERSION) — forcing CLEAN_SYNC"
+    notify "VERSION changed from $(cat "$LAST_VERSION_FILE") to $VERSION — triggering clean sync"
+    CLEAN_SYNC=true
   fi
 
   # Option to start completely fresh if CLEAN_SYNC is set
@@ -379,7 +971,8 @@ if [[ "$SYNC" == true ]]; then
   # Figure out what we're doing
   if [[ "$TAG" =~ ^[0-9]{10}$ ]]; then
       echo -e "${GREEN}Release branch tag detected! ${NC}"
-      repo init -u https://github.com/GrapheneOS/platform_manifest.git -b $TAG
+      # A bare name is looked up as a branch, tags have to be spelled out
+      repo init -u https://github.com/GrapheneOS/platform_manifest.git -b refs/tags/$TAG
 
       # Verify
       curl https://grapheneos.org/allowed_signers > /tmp/grapheneos_allowed_signers
@@ -396,6 +989,7 @@ if [[ "$SYNC" == true ]]; then
   echo -e "${BLUE}Syncing repo... ${NC}"
   repo_sync_until_success
   echo "$TAG" > "$LAST_TAG_FILE"
+  echo "$VERSION" > "$LAST_VERSION_FILE"
   notify "Repo sync completed!"
 fi
 
@@ -543,6 +1137,11 @@ if [[ "$CUSTOMIZE" == true ]]; then
   # build/make:
   #   handheld_product.mk - remove bundled GOS apps (Auditor, Calendar, Camera, etc.)
   #   handheld_system.mk  - custom notification sound + ringtone defaults, bootanimation
+  #
+  # packages/apps/Updater:
+  #   Settings.java, BootReceiver.java, settings.xml - security preview opt-in disabled (no boot
+  #                         prompt, toggle hidden, channel never switches to *-security-preview,
+  #                         which our update server doesn't have)
   # Patches are named {dir-path}.patch where hyphens map to path separators.
   # e.g. frameworks-base.patch → frameworks/base
   for patch_file in /build_mods/patches/$VERSION/*.patch; do
@@ -845,6 +1444,33 @@ if [ "$ROM" == true ]; then
         notify "finalize.sh not found for $target!"
         exit 1
     fi
+
+    # Fold the security preview release into the unsigned target_files before it gets signed.
+    # If that isn't possible the build carries on without the preview patches.
+    if [[ "$SECURITY_PREVIEW" == "true" ]]; then
+        log_step "Merging security preview release for $target"
+        target_files="/src/$WORKDIR/releases/$BUILD_NUMBER/$target-target_files.zip"
+        sp_rc=0
+        security_preview_merge "$target" "$target_files" || sp_rc=$?
+        if [[ $sp_rc -eq 0 ]]; then
+            sp_status[$target]="merged $SP_RESULT"
+            success "Security preview $SP_RESULT merged for $target"
+            notify "Security preview $SP_RESULT merged for $target"
+        else
+            if [[ $sp_rc -eq 2 ]]; then
+                # target_files was rewritten but didn't check out, go back to what the build produced
+                if ! cp -f "$OUT/obj/PACKAGING/target_files_intermediates/$target-target_files.zip" "$target_files"; then
+                    error "Could not restore $target_files after a failed security preview merge"
+                    notify "Security preview merge left a bad target_files for $target, build stopped"
+                    exit 1
+                fi
+            fi
+            sp_status[$target]="NOT merged"
+            warning "Security preview not merged for $target, continuing with the plain source build"
+            notify "Security preview NOT merged for $target, continuing without it"
+        fi
+    fi
+
     # generate-release.sh doesn't handle passwords directly - it uses decrypt-keys internally
     # Set the password environment variable for decrypt-keys (empty if no CERTPASS)
     export password="${CERTPASS:-}"
@@ -938,6 +1564,9 @@ if [ "$ROM" == true ]; then
       echo -e "${GREEN}✓ $target: Factory image ready${NC}"
     else
       echo -e "${RED}✗ $target: Build may have failed${NC}"
+    fi
+    if [[ "$SECURITY_PREVIEW" == "true" ]]; then
+      echo -e "${BLUE}  $target security preview: ${sp_status[$target]:-NOT merged}${NC}"
     fi
   done
   echo -e "${GREEN}===================${NC}"

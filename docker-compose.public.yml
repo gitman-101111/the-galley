@@ -15,9 +15,9 @@ services:
       # Build configuration (REQUIRED)
       - OS=grapheneos-17                  # Working directory name under /src/
       - TGT=tangorpro,caiman              # Target devices to build for (comma-separated)
-      - TAG=17                            # GrapheneOS tag/branch to sync from GitHub (changing this triggers an automatic clean sync)
+      - TAG=17                            # stable/beta/alpha (follow that GrapheneOS release channel, resolved on every run), or a fixed release tag or branch
       #- GOOGLE_BUILD_ID=                 # Optional: overrides TARGET_RELEASE auto-detected from build/core/build_id.mk after sync
-      - VERSION=17                        # Android version number (used for patches)
+      - VERSION=17                        # Android version number (used for patches; changing it triggers an automatic clean sync)
 
       # Signing configuration
       - CN=Something                      # Certificate Common Name for key generation
@@ -30,6 +30,8 @@ services:
       - OFFICIAL_BUILD=true               # Includes Updater app in build
       - CLEAN_SYNC=false                  # true = wipe source tree and do a fresh sync
       - ROOT_TYPE=magisk                  # Root method
+      - SECURITY_PREVIEW=false            # true = merge the GrapheneOS security preview release paired with TAG (needs TAG=stable/beta/alpha or a release tag)
+      - DRY_RUN=false                     # true = report what a run would do, including the security preview merge, without changing anything
 
       # Notifications (optional)
       #- APPRISE_URLS=[apprise formatted URL here]  # Apprise notification URL
