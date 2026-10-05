@@ -1,6 +1,7 @@
 # Build directories
 src/
 build_mods/avbroot
+build_mods/keys
 tmp/
 build/
 dist/

@@ -782,6 +782,8 @@ if [ "$ROM" == true ]; then
 
     # Build it
     check_build_environment
+    rm -f /src/$WORKDIR/out/build_date.txt
+    unset BUILD_DATETIME
     source /src/$WORKDIR/build/envsetup.sh
     cd /src/$WORKDIR
     if [[ -z "$TARGET_RELEASE" ]]; then
@@ -792,7 +794,7 @@ if [ "$ROM" == true ]; then
     
     log_step "Starting build for $target"
     BUILD_START=$(date +%s)
-    
+
     if ! m vendorbootimage vendorkernelbootimage target-files-package 2>&1; then
         BUILD_END=$(date +%s)
         BUILD_TIME=$((BUILD_END - BUILD_START))
