@@ -1135,6 +1135,8 @@ if [[ "$CUSTOMIZE" == true ]]; then
   #   defaults.xml        - animation scales (50%), UI sounds off, vibrate on ring
   #
   # build/make:
+  #   base_product.mk     - drop GOS bootanimation_zip; it installs /product/media/bootanimation{,-dark}.zip,
+  #                         which bootanimation checks before our /system/media/bootanimation.zip
   #   handheld_product.mk - remove bundled GOS apps (Auditor, Calendar, Camera, etc.)
   #   handheld_system.mk  - custom notification sound + ringtone defaults, bootanimation
   #
