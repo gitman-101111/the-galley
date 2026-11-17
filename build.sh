@@ -326,36 +326,176 @@ function repo_sync_until_success() {
   return 1
 }
 
-# Function to download AVBRoot
+# Function to download AVBRoot, or update it when a newer release is out.
+# avbroot only supports the Magisk versions it knows about, so it has to keep up with Magisk.
+AVBROOT_CHECKED=false
 function download_avbroot() {
-  if [[ -f /build_mods/avbroot/avbroot ]]; then
-    echo -e "${GREEN}avbroot exists${NC}"
+  local dir=/build_mods/avbroot
+  local bin=$dir/avbroot
+  local installed="" latest="" tmp
+
+  [[ "$AVBROOT_CHECKED" == "true" && -x "$bin" ]] && return 0
+  mkdir -p "$dir"
+  [[ -x "$bin" ]] && installed=$("$bin" --version 2>/dev/null | awk '{print $2}') || installed=""
+
+  latest=$(curl --retry 3 --retry-delay 5 -s https://api.github.com/repos/chenxiaolong/avbroot/releases/latest | jq -r '.tag_name // empty' 2>/dev/null | sed 's/^v//') || latest=""
+  if [[ -z "$latest" ]]; then
+    if [[ -n "$installed" ]]; then
+      warning "Could not check for avbroot updates, using installed avbroot $installed"
+      AVBROOT_CHECKED=true
+      return 0
+    fi
+    error "Could not determine the latest avbroot release"
+    return 1
+  fi
+
+  if [[ "$installed" == "$latest" ]]; then
+    success "avbroot $installed is up to date"
+    AVBROOT_CHECKED=true
     return 0
   fi
-  
-  if [[ ! -e /build_mods/avbroot ]]; then
-    mkdir /build_mods/avbroot
-  fi
-  
-  echo -e "${BLUE}Grabbing latest avbroot module ${NC}"
+
+  echo -e "${BLUE}Grabbing avbroot $latest (installed: ${installed:-none})${NC}"
   for attempt in 1 2 3; do
-    avblatestver=$(curl --retry 3 --retry-delay 5 https://api.github.com/repos/chenxiaolong/avbroot/releases/latest -s | jq .name -r | sed 's/Version//g')
-    if [[ -n "$avblatestver" ]]; then
-      export avblatestver
-      export avblink="https://github.com/chenxiaolong/avbroot/releases/latest/download/avbroot-${avblatestver}-x86_64-unknown-linux-gnu.zip"
-      if wget --tries=3 --timeout=30 "$avblink" -O /build_mods/avbroot/avbroot.zip; then
-        unzip -o /build_mods/avbroot/avbroot.zip -d /build_mods/avbroot/
-        chmod +x /build_mods/avbroot/avbroot
-        echo -e "${GREEN}avbroot downloaded successfully${NC}"
-        return 0
-      fi
+    # Stage in the same directory so the final mv is atomic and a failed download never clobbers a working binary
+    tmp=$(mktemp -d "$dir/.update.XXXXXX")
+    if wget -q --tries=3 --timeout=30 "https://github.com/chenxiaolong/avbroot/releases/download/v${latest}/avbroot-${latest}-x86_64-unknown-linux-gnu.zip" -O "$tmp/avbroot.zip" \
+       && unzip -o -q "$tmp/avbroot.zip" -d "$tmp/x" \
+       && chmod +x "$tmp/x/avbroot" \
+       && "$tmp/x/avbroot" --version > /dev/null 2>&1; then
+      mv -f "$tmp/x/avbroot" "$bin"
+      rm -rf "$tmp"
+      success "avbroot updated to $latest"
+      [[ -n "$installed" ]] && notify "avbroot updated from $installed to $latest"
+      AVBROOT_CHECKED=true
+      return 0
     fi
+    rm -rf "$tmp"
     echo -e "${YELLOW}Download attempt $attempt failed, retrying...${NC}"
     sleep 10
   done
-  
-  echo -e "${RED}Failed to download avbroot after 3 attempts${NC}"
+
+  if [[ -n "$installed" ]]; then
+    warning "Failed to update avbroot to $latest, continuing with $installed"
+    notify "Failed to update avbroot to $latest, continuing with $installed (rooting may fail with newer Magisk)"
+    AVBROOT_CHECKED=true
+    return 0
+  fi
+  error "Failed to download avbroot after 3 attempts"
   return 1
+}
+
+# Version of a Magisk APK, e.g. "31.1 (31100)". Empty if it can't be read.
+function magisk_apk_version() {
+  local f name code
+  f=$(unzip -p "$1" assets/util_functions.sh 2>/dev/null) || return 0
+  name=$(sed -n "s/^MAGISK_VER=['\"]\{0,1\}\([^'\"]*\).*/\1/p" <<< "$f" | head -n1)
+  code=$(sed -n "s/^MAGISK_VER_CODE=['\"]\{0,1\}\([0-9]*\).*/\1/p" <<< "$f" | head -n1)
+  [[ -n "$code" ]] && echo "${name:-?} ($code)"
+  return 0
+}
+
+# Download the latest stable Magisk release APK to the given path
+function download_magisk() {
+  local dest="$1" url tmp="$1.download"
+  for attempt in 1 2 3; do
+    url=$(curl --retry 3 --retry-delay 5 -s https://api.github.com/repos/topjohnwu/Magisk/releases/latest | jq -r '.assets[]? | select(.name | test("^Magisk-v[0-9.]+\\.apk$")) | .browser_download_url' 2>/dev/null | head -n1) || url=""
+    if [[ -n "$url" ]] && wget -q --tries=3 --timeout=30 "$url" -O "$tmp" && [[ -n "$(magisk_apk_version "$tmp")" ]]; then
+      mv -f "$tmp" "$dest"
+      success "Downloaded Magisk $(magisk_apk_version "$dest")"
+      return 0
+    fi
+    rm -f "$tmp"
+    echo -e "${YELLOW}Magisk download attempt $attempt failed, retrying...${NC}"
+    sleep 10
+  done
+  return 1
+}
+
+# Check that a patched OTA really carries the given Magisk: the ramdisk's /init must be that APK's
+# magiskinit, the Magisk config must be there, and every overlay.d file the APK's own boot_patch.sh
+# adds must be present. Prints the reason and returns non-zero if not.
+function magisk_verify_ota() {
+  local ota="$1" apk="$2" dir part="" f
+  dir=$(mktemp -d)
+  for f in init_boot boot; do
+    if /build_mods/avbroot/avbroot ota extract --input "$ota" --directory "$dir" --partition "$f" > /dev/null 2>&1 && [[ -s "$dir/$f.img" ]]; then
+      part=$f
+      break
+    fi
+  done
+  if [[ -z "$part" ]]; then
+    echo "could not extract init_boot or boot from the patched OTA"
+    rm -rf "$dir"; return 1
+  fi
+  mkdir -p "$dir/unpacked"
+  if ! (cd "$dir/unpacked" && /build_mods/avbroot/avbroot boot unpack -q -i "../$part.img" > /dev/null 2>&1 \
+        && /build_mods/avbroot/avbroot cpio unpack -q -i ramdisk.img.0 --output-tree tree > /dev/null 2>&1); then
+    echo "could not unpack the $part ramdisk"
+    rm -rf "$dir"; return 1
+  fi
+  local tree="$dir/unpacked/tree"
+  if [[ ! -f "$tree/.backup/.magisk" ]]; then
+    echo "$part ramdisk has no Magisk config"
+    rm -rf "$dir"; return 1
+  fi
+  if ! unzip -p "$apk" lib/arm64-v8a/libmagiskinit.so | cmp -s - "$tree/init"; then
+    echo "$part ramdisk /init is not this Magisk's magiskinit"
+    rm -rf "$dir"; return 1
+  fi
+  for f in $(unzip -p "$apk" assets/boot_patch.sh 2>/dev/null | grep -oE '"add [0-7]+ overlay\.d/[^ ]+' | awk '{print $3}'); do
+    if [[ ! -f "$tree/$f" ]]; then
+      echo "$part ramdisk is missing $f"
+      rm -rf "$dir"; return 1
+    fi
+  done
+  rm -rf "$dir"
+  return 0
+}
+
+# Patch an OTA with the latest Magisk via avbroot. Magisk version warnings are ignored on purpose:
+# avbroot often lags Magisk releases it can patch fine. Instead the result is inspected afterwards.
+# Sets ROOT_RESULT to a description of what happened. Returns non-zero if the OTA is not rooted.
+function magisk_patch_ota() {
+  local target="$1" preinit="$2" input="$3" output="$4"
+  local apk="/build_mods/avbroot/Magisk.apk" log avbver magiskver unsupported reason
+  avbver=$(/build_mods/avbroot/avbroot --version 2>/dev/null | awk '{print $2}') || avbver=""
+  magiskver=$(magisk_apk_version "$apk")
+  ROOT_RESULT=""
+
+  if [[ -z "$magiskver" ]]; then
+    ROOT_RESULT="no usable Magisk APK"
+    return 1
+  fi
+
+  log=$(mktemp)
+  rm -f "$output"
+  # Use CERTPASS for both AVB and OTA operations
+  PASSPHRASE_AVB="$CERTPASS" PASSPHRASE_OTA="$CERTPASS" \
+  /build_mods/avbroot/avbroot patch --input "$input" --output "$output" \
+    --privkey-avb /src/$WORKDIR/keys/$target/avb.key --privkey-ota /src/$WORKDIR/keys/$target/ota.key \
+    --pass-avb-env-var PASSPHRASE_AVB --pass-ota-env-var PASSPHRASE_OTA \
+    --cert-ota /src/$WORKDIR/keys/$target/ota.crt \
+    --magisk "$apk" --magisk-preinit-device "$preinit" --ignore-magisk-warnings 2>&1 | tee "$log"
+  if [[ "${PIPESTATUS[0]}" -ne 0 ]]; then
+    ROOT_RESULT="avbroot $avbver failed to patch with Magisk $magiskver: $(grep -E 'ERROR' "$log" | tail -n1 | sed 's/^[[:space:]]*[0-9.]*s[[:space:]]*//')"
+    rm -f "$log" "$output"
+    return 1
+  fi
+  # e.g. "Unsupported Magisk version 31100 (supported: [25102..25207, 25211..30300])"
+  unsupported=$(grep -oE 'supported: \[[^]]*\]' "$log" | head -n1) || unsupported=""
+  rm -f "$log"
+
+  log_step "Verifying Magisk in the patched OTA for $target"
+  if ! reason=$(magisk_verify_ota "$output" "$apk"); then
+    ROOT_RESULT="patched OTA failed verification with Magisk $magiskver: $reason"
+    rm -f "$output"
+    return 1
+  fi
+
+  ROOT_RESULT="Magisk $magiskver, verified"
+  [[ -n "$unsupported" ]] && ROOT_RESULT+=" (newer than avbroot $avbver officially $unsupported)"
+  return 0
 }
 
 # Function to check build environment
@@ -416,6 +556,7 @@ function apply_patch() {
 # Official OTAs are kept here; GrapheneOS removes old releases from its server
 SP_CACHE_DIR="/src/$WORKDIR/releases/official"
 declare -A sp_status
+declare -A root_status
 
 # Where each unpacked official partition or ramdisk lives in target_files
 SP_TF_MAP='s#^\./system/system/#SYSTEM/#; s#^\./system/#ROOT/#; s#^\./system_ext/#SYSTEM_EXT/#; s#^\./product/#PRODUCT/#; s#^\./vendor/#VENDOR/#; s#^\./system_dlkm/#SYSTEM_DLKM/#; s#^\./vendor_dlkm/#VENDOR_DLKM/#; s#^\./boot/#BOOT/RAMDISK/#; s#^\./init_boot/#INIT_BOOT/RAMDISK/#; s#^\./vendor_boot/#VENDOR_BOOT/RAMDISK/#; s#^\./vendor_kernel_boot/#VENDOR_KERNEL_BOOT/RAMDISK/#'
@@ -1283,16 +1424,15 @@ if [[ "$ROOT_TYPE" == "magisk" ]]; then
     download_avbroot
     
     # Magisk
-    echo -e "${BLUE}Grabbing latest Magisk zip ${NC}"
-    for attempt in 1 2 3; do
-        magiskapk=$(curl --retry 3 --retry-delay 5 https://api.github.com/repos/topjohnwu/Magisk/releases/latest -s | jq .name -r 2>/dev/null | sed 's/ /-/g')
-        if [[ -n "$magiskapk" ]] && wget --tries=3 --timeout=30 "https://github.com/topjohnwu/Magisk/releases/latest/download/${magiskapk}.apk" -O /build_mods/avbroot/Magisk.apk; then
-            echo -e "${GREEN}Magisk downloaded successfully${NC}"
-            break
+    echo -e "${BLUE}Grabbing latest Magisk release${NC}"
+    if ! download_magisk /build_mods/avbroot/Magisk.apk; then
+        if [[ -s /build_mods/avbroot/Magisk.apk ]]; then
+            warning "Could not download the latest Magisk, using the existing Magisk.apk"
+        else
+            warning "Could not download Magisk, builds will not be rooted"
+            notify "Could not download Magisk, builds will NOT be rooted"
         fi
-        echo -e "${YELLOW}Download attempt $attempt failed, retrying...${NC}"
-        sleep 10
-    done
+    fi
 fi
 
 # ============================================================================
@@ -1494,12 +1634,30 @@ if [ "$ROM" == true ]; then
       log_step "Using preinit device $preinit for $target"
 
       # Ensure we're in a good place to gen up (pre-rooted) incremental updates in the future
-      # Actually patch the ota
-      # Use CERTPASS for both AVB and OTA operations
-      export PASSPHRASE_AVB="$CERTPASS"
-      export PASSPHRASE_OTA="$CERTPASS"
-      /build_mods/avbroot/avbroot patch --input /src/$WORKDIR/releases/$BUILD_NUMBER/release-$target-$BUILD_NUMBER/$target-ota_update-*.zip --privkey-avb /src/$WORKDIR/keys/$target/avb.key --privkey-ota /src/$WORKDIR/keys/$target/ota.key --pass-avb-env-var PASSPHRASE_AVB --pass-ota-env-var PASSPHRASE_OTA --cert-ota /src/$WORKDIR/keys/$target/ota.crt --magisk /build_mods/avbroot/Magisk.apk --magisk-preinit-device $preinit --ignore-magisk-warnings
-      unset PASSPHRASE_AVB PASSPHRASE_OTA
+      # Actually patch the ota. Magisk version warnings are deliberately NOT ignored: patching a Magisk
+      # release avbroot doesn't understand produces images that boot fine but silently have no root.
+      ota_in="/src/$WORKDIR/releases/$BUILD_NUMBER/release-$target-$BUILD_NUMBER/$target-ota_update-$BUILD_NUMBER.zip"
+      if magisk_patch_ota "$target" "$preinit" "$ota_in" "$ota_in.patched"; then
+        root_status[$target]="rooted with $ROOT_RESULT"
+        success "Rooted $target with $ROOT_RESULT"
+        notify "Rooted $target with $ROOT_RESULT"
+        # The Magisk app isn't part of the OTA; an outdated app can't talk to a newer Magisk daemon
+        last_magisk=$(cat /build_mods/avbroot/.last_rooted_magisk 2>/dev/null) || last_magisk=""
+        cur_magisk=$(magisk_apk_version /build_mods/avbroot/Magisk.apk)
+        if [[ -n "$last_magisk" && "$last_magisk" != "$cur_magisk" ]]; then
+          warning "Magisk changed from $last_magisk to $cur_magisk, update the Magisk app on your devices"
+          notify "Magisk changed from $last_magisk to $cur_magisk in this build: update the Magisk app on your devices"
+        fi
+        echo "$cur_magisk" > /build_mods/avbroot/.last_rooted_magisk
+      else
+        root_status[$target]="NOT ROOTED ($ROOT_RESULT)"
+        error "Could not root $target: $ROOT_RESULT"
+        warning "Publishing $target WITHOUT root"
+        notify "ROOT FAILED for $target, publishing it UNROOTED: $ROOT_RESULT"
+      fi
+    fi
+
+    if [[ "$ROOT_TYPE" == "magisk" && "${root_status[$target]}" == rooted* ]]; then
       # Setup a temp directory ("./root")
       mkdir -p /src/$WORKDIR/releases/$BUILD_NUMBER/release-$target-$BUILD_NUMBER/root
       # Extract to the temp directory & enter
@@ -1569,6 +1727,13 @@ if [ "$ROM" == true ]; then
     fi
     if [[ "$SECURITY_PREVIEW" == "true" ]]; then
       echo -e "${BLUE}  $target security preview: ${sp_status[$target]:-NOT merged}${NC}"
+    fi
+    if [[ "$ROOT_TYPE" == "magisk" ]]; then
+      if [[ "${root_status[$target]}" == rooted* ]]; then
+        echo -e "${BLUE}  $target root: ${root_status[$target]}${NC}"
+      else
+        echo -e "${RED}  $target root: ${root_status[$target]:-NOT ROOTED}${NC}"
+      fi
     fi
   done
   echo -e "${GREEN}===================${NC}"
