@@ -1627,60 +1627,81 @@ if [ "$ROM" == true ]; then
 
     if [[ "$ROOT_TYPE" == "magisk" ]]; then
       preinit="${preinit_devices[$target]}"
+      # Without a preinit device the target is published unrooted, and still gets cleaned up and served below
       if [[ -z "$preinit" ]]; then
-          warning "No preinit device configured for $target, skipping Magisk patching"
-          continue
-      fi
-      log_step "Using preinit device $preinit for $target"
-
-      # Ensure we're in a good place to gen up (pre-rooted) incremental updates in the future
-      # Actually patch the ota. Magisk version warnings are deliberately NOT ignored: patching a Magisk
-      # release avbroot doesn't understand produces images that boot fine but silently have no root.
-      ota_in="/src/$WORKDIR/releases/$BUILD_NUMBER/release-$target-$BUILD_NUMBER/$target-ota_update-$BUILD_NUMBER.zip"
-      if magisk_patch_ota "$target" "$preinit" "$ota_in" "$ota_in.patched"; then
-        root_status[$target]="rooted with $ROOT_RESULT"
-        success "Rooted $target with $ROOT_RESULT"
-        notify "Rooted $target with $ROOT_RESULT"
-        # The Magisk app isn't part of the OTA; an outdated app can't talk to a newer Magisk daemon
-        last_magisk=$(cat /build_mods/avbroot/.last_rooted_magisk 2>/dev/null) || last_magisk=""
-        cur_magisk=$(magisk_apk_version /build_mods/avbroot/Magisk.apk)
-        if [[ -n "$last_magisk" && "$last_magisk" != "$cur_magisk" ]]; then
-          warning "Magisk changed from $last_magisk to $cur_magisk, update the Magisk app on your devices"
-          notify "Magisk changed from $last_magisk to $cur_magisk in this build: update the Magisk app on your devices"
-        fi
-        echo "$cur_magisk" > /build_mods/avbroot/.last_rooted_magisk
+        root_status[$target]="NOT ROOTED (no preinit device configured)"
+        warning "No preinit device configured for $target, skipping Magisk patching"
       else
-        root_status[$target]="NOT ROOTED ($ROOT_RESULT)"
-        error "Could not root $target: $ROOT_RESULT"
-        warning "Publishing $target WITHOUT root"
-        notify "ROOT FAILED for $target, publishing it UNROOTED: $ROOT_RESULT"
+        log_step "Using preinit device $preinit for $target"
+
+        # Ensure we're in a good place to gen up (pre-rooted) incremental updates in the future
+        # Actually patch the ota. Magisk version warnings are deliberately NOT ignored: patching a Magisk
+        # release avbroot doesn't understand produces images that boot fine but silently have no root.
+        ota_in="/src/$WORKDIR/releases/$BUILD_NUMBER/release-$target-$BUILD_NUMBER/$target-ota_update-$BUILD_NUMBER.zip"
+        if magisk_patch_ota "$target" "$preinit" "$ota_in" "$ota_in.patched"; then
+          root_status[$target]="rooted with $ROOT_RESULT"
+          success "Rooted $target with $ROOT_RESULT"
+          notify "Rooted $target with $ROOT_RESULT"
+          # The Magisk app isn't part of the OTA; an outdated app can't talk to a newer Magisk daemon
+          last_magisk=$(cat /build_mods/avbroot/.last_rooted_magisk 2>/dev/null) || last_magisk=""
+          cur_magisk=$(magisk_apk_version /build_mods/avbroot/Magisk.apk)
+          if [[ -n "$last_magisk" && "$last_magisk" != "$cur_magisk" ]]; then
+            warning "Magisk changed from $last_magisk to $cur_magisk, update the Magisk app on your devices"
+            notify "Magisk changed from $last_magisk to $cur_magisk in this build: update the Magisk app on your devices"
+          fi
+          echo "$cur_magisk" > /build_mods/avbroot/.last_rooted_magisk
+        else
+          root_status[$target]="NOT ROOTED ($ROOT_RESULT)"
+          error "Could not root $target: $ROOT_RESULT"
+          warning "Publishing $target WITHOUT root"
+          notify "ROOT FAILED for $target, publishing it UNROOTED: $ROOT_RESULT"
+        fi
       fi
     fi
 
     if [[ "$ROOT_TYPE" == "magisk" && "${root_status[$target]}" == rooted* ]]; then
-      # Setup a temp directory ("./root")
-      mkdir -p /src/$WORKDIR/releases/$BUILD_NUMBER/release-$target-$BUILD_NUMBER/root
-      # Extract to the temp directory & enter
-      /build_mods/avbroot/avbroot ota extract --input /src/$WORKDIR/releases/$BUILD_NUMBER/release-$target-$BUILD_NUMBER/$target-ota_update-*.zip.patched --directory /src/$WORKDIR/releases/$BUILD_NUMBER/release-$target-$BUILD_NUMBER/root/
       cd /src/$WORKDIR/releases/$BUILD_NUMBER/release-$target-$BUILD_NUMBER/ || exit 1
-      # Extract the factory zip into "./factory"
-      unzip -j $target-factory-*.zip -d factory
-      # Inject the patched images into the images zip
-      zip factory/image-$target-*.zip -j root/*
-      # Keys are identical, md5s match last I checked
-      # zip /src/$WORKDIR/keys/$target/avb_pkmd.bin $target-factory-*/image-$target-*.zip
-      # Update the factory zip with the patched image zip (not zip into itself)
-      cd factory
-      zip -u ../$target-factory-*.zip image-$target-*.zip
-      cd ..
-      # Remove the temp directory
-      rm -rf root/
+      # The image zip from generate-release.sh is the same file the factory zip carries as
+      # <factory dir>/image-*.zip, so root it once and put it back at that exact path.
+      factory_dir=$target-factory-$BUILD_NUMBER
+      image_name=image-$target-$BUILD_NUMBER.zip
+      rm -rf root stage factory
+      # Keep the stock factory zip next to the rooted one
+      cp -f $target-factory-$BUILD_NUMBER.zip $target-factory-$BUILD_NUMBER.zip.unpatched
+      # Extract the partitions avbroot patched (boot images, system, vbmeta)
+      /build_mods/avbroot/avbroot ota extract --input $target-ota_update-$BUILD_NUMBER.zip.patched --directory root/
+      # Replace them inside the image zip
+      zip -j $target-img-$BUILD_NUMBER.zip root/*
+      # zip stores an entry under the path it is given. The stage dir gives it the factory dir prefix,
+      # so the entry flash-all.sh uses is replaced instead of a second one being added at the top level.
+      mkdir -p stage/$factory_dir
+      ln $target-img-$BUILD_NUMBER.zip stage/$factory_dir/$image_name
+      (cd stage && zip -0 ../$target-factory-$BUILD_NUMBER.zip $factory_dir/$image_name)
+      rm -rf root stage
+      if [[ "$(unzip -Z1 $target-factory-$BUILD_NUMBER.zip | grep -c "image-$target-")" != 1 ]]; then
+        error "$target factory zip does not hold exactly one image zip"
+        exit 1
+      fi
       # Append ".unpatched" to the untouched ota zip
       mv /src/$WORKDIR/releases/$BUILD_NUMBER/release-$target-$BUILD_NUMBER/$target-ota_update-$BUILD_NUMBER.zip /src/$WORKDIR/releases/$BUILD_NUMBER/release-$target-$BUILD_NUMBER/$target-ota_update-$BUILD_NUMBER.zip.unpatched
       # Append ".patched" to the patched ota zip
       mv /src/$WORKDIR/releases/$BUILD_NUMBER/release-$target-$BUILD_NUMBER/$target-ota_update-$BUILD_NUMBER.zip.patched /src/$WORKDIR/releases/$BUILD_NUMBER/release-$target-$BUILD_NUMBER/$target-ota_update-$BUILD_NUMBER.zip
       cd /src/$WORKDIR/
     fi
+
+    # Keep only what gets flashed or served: the factory zips, the OTAs and the channel metadata.
+    # The image zip is inside the factory zip and the install zip is made before rooting.
+    # The signed target_files and the unpacked otatools were only for generate-release.sh.
+    log_step "Removing intermediate release files for $target"
+    find /src/$WORKDIR/releases/$BUILD_NUMBER/release-$target-$BUILD_NUMBER -mindepth 1 -maxdepth 1 \
+      ! -name "$target-factory-$BUILD_NUMBER.zip" ! -name "$target-factory-$BUILD_NUMBER.zip.unpatched" \
+      ! -name "$target-ota_update-$BUILD_NUMBER.zip" ! -name "$target-ota_update-$BUILD_NUMBER.zip.unpatched" \
+      ! -name "$target-incremental-*.zip" \
+      ! -name "$target-stable" ! -name "$target-beta" ! -name "$target-alpha" ! -name "$target-testing" \
+      -exec rm -rf {} +
+    # The security preview check compares against the newest unsigned target_files, so only older builds' inputs go
+    find /src/$WORKDIR/releases -mindepth 2 -maxdepth 2 \( -name "$target-target_files.zip" -o -name "$target-otatools.zip" \) \
+      ! -path "/src/$WORKDIR/releases/$BUILD_NUMBER/*" -delete
 
     # Fin
     echo -e "${GREEN}Built releases/$BUILD_NUMBER/release-$target-$BUILD_NUMBER ${NC}"
