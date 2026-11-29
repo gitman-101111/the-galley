@@ -30,6 +30,7 @@ docker logs -f the-galley
 | `ROOT_TYPE` | no | `magisk` to embed Magisk via avbroot |
 | `CLEAN_SYNC` | no | `true` to wipe and re-sync the source tree |
 | `SECURITY_PREVIEW` | no | `true` to merge the security preview release paired with `TAG` (see below) |
+| `HOSTS_SOURCES` | no | Space-separated blocklists merged into the system hosts file (first one required), in hosts format or uBlock Origin syntax (only whole-site blocks carry over). Default: StevenBlack unified. `docker-compose.public.yml` sets the uBlock Origin lists that block whole domains |
 | `DRY_RUN` | no | `true` to report what a run would do without changing anything |
 | `BUILD_CRON` | no | Cron expression for continuous builds (unset = run once) |
 | `APPRISE_URLS` | no | [Apprise](https://github.com/caronc/apprise) notification URL |

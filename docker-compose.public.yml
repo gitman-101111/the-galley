@@ -32,6 +32,20 @@ services:
       - ROOT_TYPE=magisk                  # Root method
       - SECURITY_PREVIEW=false            # true = merge the GrapheneOS security preview release paired with TAG (needs TAG=stable/beta/alpha or a release tag)
       - DRY_RUN=false                     # true = report what a run would do, including the security preview merge, without changing anything
+      # Blocklists merged into the system hosts file (first one required), in hosts format or
+      # uBlock Origin syntax (only whole-site blocks carry over). Unset = StevenBlack's unified list.
+      # These are the uBlock Origin lists that block whole domains: EasyList, EasyPrivacy, uBlock
+      # badware/filters/privacy, AdGuard mobile, Peter Lowe, URLhaus (hosts edition), AI slop.
+      - >-
+        HOSTS_SOURCES=https://cdn.jsdelivr.net/gh/uBlockOrigin/uAssetsCDN@main/thirdparties/easylist.txt
+        https://cdn.jsdelivr.net/gh/uBlockOrigin/uAssetsCDN@main/thirdparties/easyprivacy.txt
+        https://ublockorigin.github.io/uAssetsCDN/filters/badware.min.txt
+        https://ublockorigin.github.io/uAssetsCDN/filters/filters.min.txt
+        https://ublockorigin.github.io/uAssetsCDN/filters/privacy.min.txt
+        https://filters.adtidy.org/extension/ublock/filters/11.txt
+        https://pgl.yoyo.org/adservers/serverlist.php?hostformat=hosts&showintro=0&mimetype=plaintext
+        https://malware-filter.gitlab.io/malware-filter/urlhaus-filter-hosts.txt
+        https://raw.githubusercontent.com/alvi-se/ai-ublock-blacklist/master/list.txt
 
       # Notifications (optional)
       #- APPRISE_URLS=[apprise formatted URL here]  # Apprise notification URL
