@@ -1593,7 +1593,13 @@ if [ "$ROM" == true ]; then
     log_step "Starting build for $target"
     BUILD_START=$(date +%s)
 
-    if ! m vendorbootimage vendorkernelbootimage target-files-package 2>&1; then
+    # Soong-only builds (GrapheneOS since 2026-12) have no separate targets for the boot
+    # images: target-files-package builds them. Same test as upstream script/build-releases.
+    build_targets="vendorbootimage vendorkernelbootimage target-files-package"
+    if get_build_var report_config | grep -qx SOONG_ONLY=true; then
+        build_targets="target-files-package"
+    fi
+    if ! m $build_targets 2>&1; then
         BUILD_END=$(date +%s)
         BUILD_TIME=$((BUILD_END - BUILD_START))
         echo -e "${RED}Build failed for $target after $((BUILD_TIME/60)) minutes!${NC}"

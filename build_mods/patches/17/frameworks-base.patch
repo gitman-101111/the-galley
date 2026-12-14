@@ -1,50 +1,51 @@
 diff --git a/core/res/res/values/config.xml b/core/res/res/values/config.xml
+index 2ae4c1920ade..386c011e2a48 100644
 --- a/core/res/res/values/config.xml
 +++ b/core/res/res/values/config.xml
-@@ -904,7 +904,7 @@
+@@ -923,7 +923,7 @@
               1 - MODE_NIGHT_NO
               2 - MODE_NIGHT_YES
      -->
 -    <integer name="config_defaultNightMode">1</integer>
 +    <integer name="config_defaultNightMode">2</integer>
-
+ 
       <!-- Boolean indicating whether Color Inversion is enabled within the Setup Wizard flow.
           This flag is disabled by default. -->
-@@ -1437,7 +1437,7 @@
+@@ -1462,7 +1462,7 @@
      <integer name="config_lowBatteryWarningLevel">20</integer>
-
+ 
      <!-- The default suggested battery % at which we enable battery saver automatically.  -->
 -    <integer name="config_lowBatteryAutoTriggerDefaultLevel">15</integer>
 +    <integer name="config_lowBatteryAutoTriggerDefaultLevel">35</integer>
-
+ 
      <!-- The app which will handle routine based automatic battery saver, if empty the UI for
           routine based battery saver will be hidden -->
-@@ -1596,7 +1596,7 @@
-
+@@ -1662,7 +1662,7 @@
+ 
      <!-- Note: This setting is deprecated, please use
      config_screenBrightnessSettingMinimumFloat instead -->
 -    <integer name="config_screenBrightnessSettingMinimum">10</integer>
 +    <integer name="config_screenBrightnessSettingMinimum">1</integer>
-
+ 
      <!-- Note: This setting is deprecated, please use
      config_screenBrightnessSettingMaximumFloat instead -->
-@@ -2420,13 +2420,13 @@
+@@ -2500,13 +2500,13 @@
      <integer name="config_audio_notif_vol_steps">7</integer>
-
+ 
      <!-- The default volume for the notification stream -->
 -    <integer name="config_audio_notif_vol_default">5</integer>
 +    <integer name="config_audio_notif_vol_default">0</integer>
-
+ 
      <!-- The number of volume steps for the ring stream -->
      <integer name="config_audio_ring_vol_steps">7</integer>
-
+ 
      <!-- The default volume for the ring stream -->
 -    <integer name="config_audio_ring_vol_default">5</integer>
 +    <integer name="config_audio_ring_vol_default">0</integer>
-
+ 
      <!-- The default min volume for the alarm stream -->
      <integer name="config_audio_alarm_min_vol">1</integer>
-@@ -2834,7 +2834,9 @@
+@@ -2919,7 +2919,9 @@
           Items must be in the form: "ntp://<host>[:port]"
           This is not a registered IANA URI scheme. -->
      <string-array translatable="false" name="config_ntpServers">
@@ -55,58 +56,60 @@ diff --git a/core/res/res/values/config.xml b/core/res/res/values/config.xml
      </string-array>
      <!-- SNTP client config: Timeout to wait for an NTP server response in milliseconds. -->
      <integer name="config_ntpTimeout">5000</integer>
-@@ -5061,7 +5061,7 @@
+@@ -5172,7 +5174,7 @@
           animations. Note that this is only a default and will be overridden by a
           user-set value if toggled by settings so the "Transition animation scale" setting
           should also be hidden if intended to be permanent. -->
 -    <item name="config_appTransitionAnimationDurationScaleDefault" format="float" type="dimen">1.0</item>
 +    <item name="config_appTransitionAnimationDurationScaleDefault" format="float" type="dimen">0.5</item>
-
+ 
      <!-- Flag indicates that whether non-system apps can be installed on internal storage. -->
      <bool name="config_allow3rdPartyAppOnInternal">true</bool>
 diff --git a/core/res/res/values/config_device_idle.xml b/core/res/res/values/config_device_idle.xml
+index e342e30cb15c..55af664b1fdd 100644
 --- a/core/res/res/values/config_device_idle.xml
 +++ b/core/res/res/values/config_device_idle.xml
 @@ -85,31 +85,31 @@
      <integer name="device_idle_motion_inactive_to_flex_ms">60000</integer>
-
+ 
      <!-- Default for DeviceIdleController.Constants.IDLE_AFTER_INACTIVE_TIMEOUT -->
 -    <integer name="device_idle_idle_after_inactive_to_ms">15000</integer>
 +    <integer name="device_idle_idle_after_inactive_to_ms">0</integer>
-
+ 
      <!-- Default for DeviceIdleController.Constants.IDLE_PENDING_TIMEOUT -->
 -    <integer name="device_idle_idle_pending_to_ms">300000</integer>
 +    <integer name="device_idle_idle_pending_to_ms">120000</integer>
-
+ 
      <!-- Default for DeviceIdleController.Constants.MAX_IDLE_PENDING_TIMEOUT -->
 -    <integer name="device_idle_max_idle_pending_to_ms">600000</integer>
 +    <integer name="device_idle_max_idle_pending_to_ms">240000</integer>
-
+ 
      <!-- Default for DeviceIdleController.Constants.IDLE_PENDING_FACTOR -->
      <item name="device_idle_idle_pending_factor" format="float" type="integer">2.0</item>
-
+ 
      <!-- Default for DeviceIdleController.Constants.QUICK_DOZE_DELAY_TIMEOUT -->
 -    <integer name="device_idle_quick_doze_delay_to_ms">60000</integer>
 +    <integer name="device_idle_quick_doze_delay_to_ms">10000</integer>
-
+ 
      <!-- Default for DeviceIdleController.Constants.IDLE_TIMEOUT -->
 -    <integer name="device_idle_idle_to_ms">3600000</integer>
 +    <integer name="device_idle_idle_to_ms">21600000</integer>
-
+ 
      <!-- Default for DeviceIdleController.Constants.MAX_IDLE_TIMEOUT -->
 -    <integer name="device_idle_max_idle_to_ms">21600000</integer>
 +    <integer name="device_idle_max_idle_to_ms">28800000</integer>
-
+ 
      <!-- Default for DeviceIdleController.Constants.IDLE_FACTOR -->
      <item name="device_idle_idle_factor" format="float" type="integer">2.0</item>
-
+ 
      <!-- Default for DeviceIdleController.Constants.MIN_TIME_TO_ALARM -->
 -    <integer name="device_idle_min_time_to_alarm_ms">3600000</integer>
 +    <integer name="device_idle_min_time_to_alarm_ms">7200000</integer>
-
+ 
      <!-- Default for DeviceIdleController.Constants.MAX_TEMP_APP_ALLOWLIST_DURATION_MS -->
      <integer name="device_idle_max_temp_app_allowlist_duration_ms">300000</integer>
 diff --git a/data/sounds/AllAudio.mk b/data/sounds/AllAudio.mk
+index a3495209fba0..5e19ace9bd46 100644
 --- a/data/sounds/AllAudio.mk
 +++ b/data/sounds/AllAudio.mk
 @@ -34,6 +34,7 @@ PRODUCT_COPY_FILES += \
@@ -118,6 +121,7 @@ diff --git a/data/sounds/AllAudio.mk b/data/sounds/AllAudio.mk
      $(LOCAL_PATH)/notifications/Altair.ogg:$(TARGET_COPY_OUT_PRODUCT)/media/audio/notifications/Altair.ogg \
      $(LOCAL_PATH)/notifications/ogg/Alya.ogg:$(TARGET_COPY_OUT_PRODUCT)/media/audio/notifications/Alya.ogg \
 diff --git a/packages/SettingsLib/src/com/android/settingslib/development/DevelopmentSettingsEnabler.java b/packages/SettingsLib/src/com/android/settingslib/development/DevelopmentSettingsEnabler.java
+index ff6d540a6131..ca7b0bda62d8 100644
 --- a/packages/SettingsLib/src/com/android/settingslib/development/DevelopmentSettingsEnabler.java
 +++ b/packages/SettingsLib/src/com/android/settingslib/development/DevelopmentSettingsEnabler.java
 @@ -50,7 +50,7 @@ public class DevelopmentSettingsEnabler {
@@ -130,9 +134,10 @@ diff --git a/packages/SettingsLib/src/com/android/settingslib/development/Develo
                  UserManager.DISALLOW_DEBUGGING_FEATURES);
          return !hasRestriction && settingEnabled;
 diff --git a/packages/SettingsProvider/res/values/defaults.xml b/packages/SettingsProvider/res/values/defaults.xml
+index 2b0a7269dbb2..353112234114 100644
 --- a/packages/SettingsProvider/res/values/defaults.xml
 +++ b/packages/SettingsProvider/res/values/defaults.xml
-@@ -34,8 +34,8 @@
+@@ -37,8 +37,8 @@
      <!-- Default screen brightness, from 0 to 255.  102 is 40%. -->
      <integer name="def_screen_brightness">102</integer>
      <bool name="def_screen_brightness_automatic_mode">true</bool>
@@ -141,18 +146,18 @@ diff --git a/packages/SettingsProvider/res/values/defaults.xml b/packages/Settin
 +    <fraction name="def_window_animation_scale">50%</fraction>
 +    <fraction name="def_window_transition_scale">50%</fraction>
      <bool name="def_haptic_feedback">true</bool>
-
+ 
      <bool name="def_bluetooth_on">false</bool>
-@@ -67,7 +67,7 @@
+@@ -70,7 +70,7 @@
      <bool name="def_mount_ums_notify_enabled">true</bool>
-
+ 
      <!-- user interface sound effects -->
 -    <integer name="def_power_sounds_enabled">1</integer>
 +    <integer name="def_power_sounds_enabled">0</integer>
      <string name="def_low_battery_sound" translatable="false">/product/media/audio/ui/LowBattery.ogg</string>
      <integer name="def_dock_sounds_enabled">0</integer>
      <integer name="def_dock_sounds_enabled_when_accessibility">0</integer>
-@@ -75,7 +75,7 @@
+@@ -78,7 +78,7 @@
      <string name="def_desk_undock_sound" translatable="false">/product/media/audio/ui/Undock.ogg</string>
      <string name="def_car_dock_sound" translatable="false">/product/media/audio/ui/Dock.ogg</string>
      <string name="def_car_undock_sound" translatable="false">/product/media/audio/ui/Undock.ogg</string>
@@ -160,22 +165,22 @@ diff --git a/packages/SettingsProvider/res/values/defaults.xml b/packages/Settin
 +    <integer name="def_lockscreen_sounds_enabled">0</integer>
      <string name="def_lock_sound" translatable="false">/product/media/audio/ui/Lock.ogg</string>
      <string name="def_unlock_sound" translatable="false">/product/media/audio/ui/Unlock.ogg</string>
-     <string name="def_trusted_sound" translatable="false">/product/media/audio/ui/Trusted.ogg</string>
-@@ -222,7 +222,7 @@
+     <string name="def_keypress_standard_sound" translatable="false">/product/media/audio/ui/KeypressStandard.ogg</string>
+@@ -230,7 +230,7 @@
      <string name="def_backup_agent_timeout_parameters"></string>
-
+ 
      <!-- Default for Settings.System.VIBRATE_WHEN_RINGING -->
 -    <bool name="def_vibrate_when_ringing">false</bool>
 +    <bool name="def_vibrate_when_ringing">true</bool>
-
+ 
      <!-- Default for Settings.Global.CELL_ON; see PhoneConstants.CELL_ON_FLAG.
          0: cellular off; 1: cellular on. -->
-@@ -314,7 +314,7 @@
+@@ -325,7 +325,7 @@
      <bool name="def_wearable_ambientEnabled">true</bool>
-
+ 
      <!-- Whether tilt to wake is enabled by default. -->
 -    <bool name="def_wearable_tiltToWakeEnabled">true</bool>
 +    <bool name="def_wearable_tiltToWakeEnabled">false</bool>
-
+ 
      <!-- Whether touch to wake is enabled by default. -->
      <bool name="def_wearable_touchToWakeEnabled">true</bool>
